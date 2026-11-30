@@ -22,6 +22,9 @@ type Config struct {
 	StaleDiagnostics       bool   `json:"staleDiagnostics,omitempty"`
 	MissingDiagnostics     bool   `json:"missingDiagnostics,omitempty"`
 	UnversionedDiagnostics bool   `json:"unversionedDiagnostics,omitempty"`
+
+	ModelRequestTimes []int64 `json:"-"`
+	DocumentUpdates   []Event `json:"-"`
 }
 
 type Event struct {

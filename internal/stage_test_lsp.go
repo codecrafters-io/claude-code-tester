@@ -1,8 +1,10 @@
 package internal
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -10,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/codecrafters-io/claude-code-tester/internal/lsp_manager"
@@ -102,13 +106,15 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 		oldTransport, hadTransport := os.LookupEnv("CODECRAFTERS_LSP_URL")
 		var setupProxy *httptest.Server
 		var configurationBeforeModel atomic.Bool
+		var updatesMutex sync.Mutex
+		var documentUpdates []lsp_manager.Event
 		transport, err := lsp_transport.Start(filepath.Join(project, ".lsp.json"))
 		if err != nil {
 			return err
 		}
 		connectionURL := transport.URL
-		if slug == "iy3" {
-			// Observe setup's configuration call without changing the supplied helper.
+		if slug == "iy3" || slug == "ql9" {
+			// Observe the client's updates before an asynchronous server consumes them.
 			target, err := url.Parse(transport.URL)
 			if err != nil {
 				transport.Close()
@@ -116,8 +122,22 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 			}
 			proxy := httputil.NewSingleHostReverseProxy(target)
 			setupProxy = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodPost && r.URL.Path == "/configuration" && len(recorder.RequestBodies()) == 0 {
+				if r.Method == http.MethodPost && r.URL.Path == "/configuration" && len(recorder.ModelRequestBodies()) == 0 {
 					configurationBeforeModel.Store(true)
+				}
+				if slug == "ql9" && r.Method == http.MethodPost && r.URL.Path == "/notify" {
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					var message lsp_manager.Message
+					if json.Unmarshal(body, &message) == nil && (message.Method == "textDocument/didOpen" || message.Method == "textDocument/didChange") {
+						updatesMutex.Lock()
+						documentUpdates = append(documentUpdates, lsp_manager.Event{Time: time.Now().UnixNano(), Direction: "client", Message: message})
+						updatesMutex.Unlock()
+					}
 				}
 				proxy.ServeHTTP(w, r)
 			}))
@@ -148,12 +168,16 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 		if slug == "iy3" && !configurationBeforeModel.Load() {
 			return fmt.Errorf("%s: connect with the supplied client and call configuration with {} before the first model request", testCase.Name)
 		}
-		if err := lsp_manager.Check(testCase, slug, config, recorder.RequestBodies()); err != nil {
+		config.ModelRequestTimes = recorder.ModelRequestTimes()
+		updatesMutex.Lock()
+		config.DocumentUpdates = append([]lsp_manager.Event(nil), documentUpdates...)
+		updatesMutex.Unlock()
+		if err := lsp_manager.Check(testCase, slug, config, recorder.ModelRequestBodies()); err != nil {
 			return fmt.Errorf("%s: %w", testCase.Name, err)
 		}
 		if slug == "ql9" {
 			stageHarness.Logger.Successf("Migrated pricing.total and its callers; unrelated preview.total is unchanged")
-			stageHarness.Logger.Successf("Reported new diagnostics to the model, including errors in callers that were not written")
+			stageHarness.Logger.Successf("Diagnostic feedback matched current document versions before model requests")
 			stageHarness.Logger.Successf("Project tests passed through Bash: checkout 500 cents, reporting 600 cents")
 		}
 		if slug == "iy3" {

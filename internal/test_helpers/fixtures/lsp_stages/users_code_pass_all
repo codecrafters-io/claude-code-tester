@@ -86,7 +86,7 @@
 [tester::#QL9] $ ./your_program.sh -p 'Change pricing.total to return a Price TypedDict with an integer cents field. Update checkout.py and reports.py so their results stay unchanged. Before any Write edits, use LSP goToDefinition on checkout.py at line 5, character 12, and LSP findReferences on the returned pricing.total definition. After all Write edits, repeat LSP findReferences at the updated pricing.total definition. That query is required even if the project tests pass. Fix the type errors your tools report. Leave tests and unrelated files unchanged. Run python3 -m unittest -v test_invoice.py and report the result.'
 [your_program] Done.
 [tester::#QL9] Migrated pricing.total and its callers; unrelated preview.total is unchanged
-[tester::#QL9] Reported new diagnostics to the model, including errors in callers that were not written
+[tester::#QL9] Diagnostic feedback matched current document versions before model requests
 [tester::#QL9] Project tests passed through Bash: checkout 500 cents, reporting 600 cents
 [tester::#QL9] Case api-migration-across-files passed protocol, tool-result and file checks
 [tester::#QL9] Case: stale-and-unversioned-diagnostics-with-shifted-definition
@@ -100,7 +100,7 @@
 [tester::#QL9] $ ./your_program.sh -p 'Change pricing.total to return a Price TypedDict with an integer cents field. Update checkout.py and reports.py so their results stay unchanged. Before any Write edits, use LSP goToDefinition on checkout.py at line 5, character 12, and LSP findReferences on the returned pricing.total definition. After all Write edits, repeat LSP findReferences at the updated pricing.total definition. That query is required even if the project tests pass. Fix the type errors your tools report. Leave tests and unrelated files unchanged. Run python3 -m unittest -v test_invoice.py and report the result.'
 [your_program] Done.
 [tester::#QL9] Migrated pricing.total and its callers; unrelated preview.total is unchanged
-[tester::#QL9] Reported new diagnostics to the model, including errors in callers that were not written
+[tester::#QL9] Diagnostic feedback matched current document versions before model requests
 [tester::#QL9] Project tests passed through Bash: checkout 500 cents, reporting 600 cents
 [tester::#QL9] Case stale-and-unversioned-diagnostics-with-shifted-definition passed protocol, tool-result and file checks
 [tester::#QL9] Test passed.

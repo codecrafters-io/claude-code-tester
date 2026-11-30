@@ -3,6 +3,7 @@ package lsp_manager
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -43,50 +44,79 @@ func conversationText(requests []string) string {
 	return strings.Join(parts, "\n")
 }
 
-// checkDiagnosticsReachedModel requires every current error the server published, for any
-// file, to reach the model with its file, 1-based position, and message, as Claude Code's
-// <new-diagnostics> block does. A report for an older version than the one last sent must not.
+// checkDiagnosticsReachedModel checks the latest reports still current when each
+// model request was sent. A batch of edits can fix an intermediate error before
+// the next request; that superseded report must not become a grading requirement.
 func checkDiagnosticsReachedModel(config Config, events []Event, requests []string) error {
+	if len(config.ModelRequestTimes) != len(requests) {
+		return fmt.Errorf("model request timestamps are missing for diagnostics checks")
+	}
+	events = append(slices.Clone(events), config.DocumentUpdates...)
+	slices.SortStableFunc(events, func(a, b Event) int {
+		if a.Time < b.Time {
+			return -1
+		}
+		if a.Time > b.Time {
+			return 1
+		}
+		return 0
+	})
 	versions := map[string]int{}
-	type issue struct{ file, position, message string }
-	var required []issue
-	seen := map[issue]bool{}
-	var stale []string
-	for _, event := range events {
-		switch {
-		case event.Direction == "received" && (event.Message.Method == "textDocument/didOpen" || event.Message.Method == "textDocument/didChange"):
-			var params struct {
-				Document Document `json:"textDocument"`
-			}
-			json.Unmarshal(event.Message.Params, &params)
-			versions[params.Document.URI] = params.Document.Version
-		case event.Direction == "sent" && event.Message.Method == "textDocument/publishDiagnostics":
-			var report diagnosticReport
-			json.Unmarshal(event.Message.Params, &report)
-			current := report.Version == nil || *report.Version == versions[report.URI]
-			for _, diagnostic := range report.Diagnostics {
-				if !current {
-					stale = append(stale, diagnostic.Message)
+	reports := map[string]diagnosticReport{}
+	stale := map[string]bool{}
+	eventIndex := 0
+	previousText := ""
+	for requestIndex, body := range requests {
+		for eventIndex < len(events) && events[eventIndex].Time <= config.ModelRequestTimes[requestIndex] {
+			event := events[eventIndex]
+			eventIndex++
+			switch {
+			case (event.Direction == "received" || event.Direction == "client") && (event.Message.Method == "textDocument/didOpen" || event.Message.Method == "textDocument/didChange"):
+				var params struct {
+					Document Document `json:"textDocument"`
+				}
+				if err := json.Unmarshal(event.Message.Params, &params); err != nil {
+					return err
+				}
+				if params.Document.Version > versions[params.Document.URI] {
+					versions[params.Document.URI] = params.Document.Version
+					delete(reports, params.Document.URI)
+				}
+			case event.Direction == "sent" && event.Message.Method == "textDocument/publishDiagnostics":
+				var report diagnosticReport
+				if err := json.Unmarshal(event.Message.Params, &report); err != nil {
+					return err
+				}
+				version, known := versions[report.URI]
+				if report.Version != nil && known && *report.Version != version {
+					for _, diagnostic := range report.Diagnostics {
+						stale[diagnostic.Message] = true
+					}
 					continue
 				}
-				found := issue{relativeFile(config.Root, report.URI), onePosition(diagnostic.Range.Start), diagnostic.Message}
-				if !seen[found] {
-					seen[found] = true
-					required = append(required, found)
+				reports[report.URI] = report
+			}
+		}
+		text := conversationText([]string{body})
+		currentMessages := map[string]bool{}
+		for uri, report := range reports {
+			for _, diagnostic := range report.Diagnostics {
+				currentMessages[diagnostic.Message] = true
+				file := relativeFile(config.Root, uri)
+				position := onePosition(diagnostic.Range.Start)
+				if !strings.Contains(text, diagnostic.Message) || !strings.Contains(text, file) || !strings.Contains(text, position) {
+					return fmt.Errorf("the model never saw the server's diagnostic for %s at %s (1-based): %q; read queued notifications before each model request and append new diagnostics to the latest tool result", file, position, diagnostic.Message)
 				}
 			}
 		}
-	}
-	text := conversationText(requests)
-	for _, message := range stale {
-		if strings.Contains(text, message) {
-			return fmt.Errorf("a stale diagnostic reached the model (%q); ignore reports for an older version than the one you last sent", message)
+		for message := range stale {
+			// A previously reported issue remains in conversation history even
+			// after its document changes. Only newly introduced stale feedback fails.
+			if strings.Contains(text, message) && !strings.Contains(previousText, message) && !currentMessages[message] {
+				return fmt.Errorf("a stale diagnostic reached the model (%q); ignore reports for an older version than the one you last sent", message)
+			}
 		}
-	}
-	for _, want := range required {
-		if !strings.Contains(text, want.message) || !strings.Contains(text, want.file) || !strings.Contains(text, want.position) {
-			return fmt.Errorf("the model never saw the server's diagnostic for %s at %s (1-based): %q; read queued notifications before each model request and append new diagnostics to the latest tool result", want.file, want.position, want.message)
-		}
+		previousText = text
 	}
 	return nil
 }

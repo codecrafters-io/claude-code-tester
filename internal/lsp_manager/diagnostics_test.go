@@ -22,8 +22,8 @@ func publishedLog(t *testing.T, root string, version *int, message string) []Eve
 	}
 	published, _ := json.Marshal(report)
 	return []Event{
-		{Direction: "received", Message: Message{Method: "textDocument/didChange", Params: opened}},
-		{Direction: "sent", Message: Message{Method: "textDocument/publishDiagnostics", Params: published}},
+		{Time: 1, Direction: "received", Message: Message{Method: "textDocument/didChange", Params: opened}},
+		{Time: 2, Direction: "sent", Message: Message{Method: "textDocument/publishDiagnostics", Params: published}},
 	}
 }
 
@@ -50,7 +50,7 @@ func TestDiagnosticsMustReachTheModel(t *testing.T) {
 	} {
 		t.Run(variant.name, func(t *testing.T) {
 			// Arrange
-			config := Config{Root: t.TempDir()}
+			config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3}}
 			events := publishedLog(t, config.Root, variant.version, "Price cannot be returned as int")
 			// Act
 			err := checkDiagnosticsReachedModel(config, events, conversation(variant.text))
@@ -67,7 +67,7 @@ func TestDiagnosticsMustReachTheModel(t *testing.T) {
 // A report for an older version than the one last sent must not reach the model.
 func TestDiagnosticsRejectStaleReports(t *testing.T) {
 	// Arrange
-	config := Config{Root: t.TempDir()}
+	config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3}}
 	one := 1
 	events := publishedLog(t, config.Root, &one, "Stale diagnostic must be ignored")
 	// Act
@@ -79,9 +79,132 @@ func TestDiagnosticsRejectStaleReports(t *testing.T) {
 // A server that publishes nothing requires nothing to be reported.
 func TestDiagnosticsAllowNoReports(t *testing.T) {
 	// Arrange
-	config := Config{Root: t.TempDir()}
+	config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3}}
 	// Act
 	err := checkDiagnosticsReachedModel(config, nil, conversation("Wrote pricing.py"))
+	// Assert
+	require.NoError(t, err)
+}
+
+func documentChange(t *testing.T, root string, version int, at int64) Event {
+	t.Helper()
+	params, err := json.Marshal(map[string]any{"textDocument": map[string]any{"uri": URI(filepath.Join(root, "checkout.py")), "version": version}})
+	require.NoError(t, err)
+	return Event{Time: at, Direction: "received", Message: Message{Method: "textDocument/didChange", Params: params}}
+}
+
+func cleanReport(t *testing.T, root string, version int, at int64) Event {
+	t.Helper()
+	params, err := json.Marshal(map[string]any{"uri": URI(filepath.Join(root, "checkout.py")), "version": version, "diagnostics": []any{}})
+	require.NoError(t, err)
+	return Event{Time: at, Direction: "sent", Message: Message{Method: "textDocument/publishDiagnostics", Params: params}}
+}
+
+// An error fixed within a batch of edits is no longer required at the next model request.
+func TestDiagnosticsAllowSupersededReportsBeforeModelRequest(t *testing.T) {
+	for _, variant := range []string{"new document version", "new document version without a report", "clean report at the same version"} {
+		t.Run(variant, func(t *testing.T) {
+			// Arrange
+			config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{5}}
+			two := 2
+			events := publishedLog(t, config.Root, &two, "Temporary error")
+			if variant == "clean report at the same version" {
+				events = append(events, cleanReport(t, config.Root, 2, 3))
+			} else {
+				events = append(events, documentChange(t, config.Root, 3, 3))
+				if variant == "new document version" {
+					events = append(events, cleanReport(t, config.Root, 3, 4))
+				}
+			}
+
+			// Act
+			err := checkDiagnosticsReachedModel(config, events, conversation("Wrote checkout.py"))
+
+			// Assert
+			require.NoError(t, err)
+		})
+	}
+}
+
+// Fixing an error later cannot hide that it was omitted from an earlier model request.
+func TestDiagnosticsRequireErrorsCurrentAtEarlierModelRequests(t *testing.T) {
+	// Arrange
+	config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3, 6}}
+	two := 2
+	events := publishedLog(t, config.Root, &two, "Missed error")
+	events = append(events, documentChange(t, config.Root, 3, 4), cleanReport(t, config.Root, 3, 5))
+	requests := append(conversation("Wrote pricing.py"), conversation("Wrote checkout.py")...)
+
+	// Act
+	err := checkDiagnosticsReachedModel(config, events, requests)
+
+	// Assert
+	require.ErrorContains(t, err, "Missed error")
+}
+
+// Diagnostics published after the final request cannot be required in that earlier request.
+func TestDiagnosticsAllowReportsAfterFinalModelRequest(t *testing.T) {
+	// Arrange
+	config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{1}}
+	two := 2
+	events := publishedLog(t, config.Root, &two, "Late error")
+
+	// Act
+	err := checkDiagnosticsReachedModel(config, events, conversation("Wrote pricing.py"))
+
+	// Assert
+	require.NoError(t, err)
+}
+
+// A diagnostic that was current when shown may remain in conversation history after an edit.
+func TestDiagnosticsPreservePreviouslyCurrentFeedbackInHistory(t *testing.T) {
+	// Arrange
+	config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3, 6}}
+	two := 2
+	events := publishedLog(t, config.Root, &two, "Current error")
+	events = append(events, documentChange(t, config.Root, 3, 4))
+	stale := publishedLog(t, config.Root, &two, "Current error")[1]
+	stale.Time = 5
+	events = append(events, stale)
+	requests := append(conversation("checkout.py [Line 5:12] Current error"), conversation("checkout.py [Line 5:12] Current error\nWrote checkout.py")...)
+
+	// Act
+	err := checkDiagnosticsReachedModel(config, events, requests)
+
+	// Assert
+	require.NoError(t, err)
+}
+
+// A stale report first forwarded in a later request still fails the freshness check.
+func TestDiagnosticsRejectDelayedStaleFeedback(t *testing.T) {
+	// Arrange
+	config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3, 4}}
+	one := 1
+	events := publishedLog(t, config.Root, &one, "Stale error")
+	requests := append(conversation("Wrote checkout.py"), conversation("checkout.py [Line 5:12] Stale error")...)
+
+	// Act
+	err := checkDiagnosticsReachedModel(config, events, requests)
+
+	// Assert
+	require.ErrorContains(t, err, "a stale diagnostic reached the model")
+}
+
+// A queued client update makes an older report stale before the server consumes that update.
+func TestDiagnosticsUseClientVersionsWhileServerIsBehind(t *testing.T) {
+	// Arrange
+	config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{5}}
+	two := 2
+	events := publishedLog(t, config.Root, &two, "Temporary error")
+	events[1].Time = 4
+	update := documentChange(t, config.Root, 3, 3)
+	update.Direction = "client"
+	config.DocumentUpdates = []Event{update}
+	events = append(events, documentChange(t, config.Root, 3, 6))
+
+	// Act
+	err := checkDiagnosticsReachedModel(config, events, conversation("Wrote checkout.py"))
+
 	// Assert
 	require.NoError(t, err)
 }

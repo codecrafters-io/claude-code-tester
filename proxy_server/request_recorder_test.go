@@ -37,13 +37,15 @@ func TestRequestRecorderRecordsBodiesAndLeavesThemReadable(t *testing.T) {
 // the returned slice must not be able to corrupt a later read.
 func TestRequestRecorderReturnsACopy(t *testing.T) {
 	recorder := &RequestRecorder{}
-	recorder.appendRequestBody("first", true)
+	recorder.appendRequestBody("first", true, 1)
 
 	recorder.RequestBodies()[0] = "mutated"
 	recorder.ModelRequestBodies()[0] = "mutated"
+	recorder.ModelRequestTimes()[0] = 0
 
 	assert.Equal(t, []string{"first"}, recorder.RequestBodies())
 	assert.Equal(t, []string{"first"}, recorder.ModelRequestBodies())
+	assert.Positive(t, recorder.ModelRequestTimes()[0])
 }
 
 func TestRequestRecorderStartsEmpty(t *testing.T) {
@@ -75,4 +77,5 @@ func TestRequestRecorderSeparatesModelRequestsFromProbes(t *testing.T) {
 	// Assert
 	assert.Equal(t, []string{"", `{"messages":[]}`, `{"tools":[]}`, `{"input":"hello"}`, "not-json"}, recorder.RequestBodies())
 	assert.Equal(t, []string{`{"tools":[]}`, `{"input":"hello"}`, "not-json"}, recorder.ModelRequestBodies())
+	assert.Len(t, recorder.ModelRequestTimes(), 3)
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -143,6 +144,7 @@ func checkRecording(t *testing.T, c Case, root string, tools []call) (Config, []
 	emit("ended", "", 0, nil, nil)
 	body, err := json.Marshal(map[string]any{"messages": messages})
 	require.NoError(t, err)
+	config.ModelRequestTimes = []int64{time.Now().UnixNano()}
 	return config, []string{string(body)}
 }
 

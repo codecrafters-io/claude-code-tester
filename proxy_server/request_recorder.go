@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"time"
 )
 
 // RequestRecorder keeps a copy of every request body that reaches the proxy.
@@ -13,6 +14,7 @@ type RequestRecorder struct {
 	mutex              sync.Mutex
 	requestBodies      []string
 	modelRequestBodies []string
+	modelRequestTimes  []int64
 }
 
 // WrapHandler copies each request body before passing the request on. The body
@@ -20,6 +22,7 @@ type RequestRecorder struct {
 // or there's nothing left for the proxy to forward.
 func (r *RequestRecorder) WrapHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		arrivalTime := time.Now().UnixNano()
 		if request.Body != nil {
 			if requestBodyBytes, err := io.ReadAll(request.Body); err == nil {
 				request.Body = io.NopCloser(bytes.NewBuffer(requestBodyBytes))
@@ -30,7 +33,7 @@ func (r *RequestRecorder) WrapHandler(next http.Handler) http.Handler {
 						modelRequest = true
 					}
 				}
-				r.appendRequestBody(string(requestBodyBytes), modelRequest)
+				r.appendRequestBody(string(requestBodyBytes), modelRequest, arrivalTime)
 			}
 		}
 
@@ -55,12 +58,21 @@ func (r *RequestRecorder) ModelRequestBodies() []string {
 	return slices.Clone(r.modelRequestBodies)
 }
 
-func (r *RequestRecorder) appendRequestBody(requestBody string, modelRequest bool) {
+// ModelRequestTimes pairs each model body with its arrival time at the proxy.
+func (r *RequestRecorder) ModelRequestTimes() []int64 {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+
+	return slices.Clone(r.modelRequestTimes)
+}
+
+func (r *RequestRecorder) appendRequestBody(requestBody string, modelRequest bool, arrivalTime int64) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 
 	r.requestBodies = append(r.requestBodies, requestBody)
 	if modelRequest {
 		r.modelRequestBodies = append(r.modelRequestBodies, requestBody)
+		r.modelRequestTimes = append(r.modelRequestTimes, arrivalTime)
 	}
 }
