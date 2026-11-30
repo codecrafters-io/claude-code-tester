@@ -26,22 +26,23 @@ func TestExecuteReadToolInteraction(t *testing.T) {
 		wantError string
 		requests  int
 	}{
-		"single call":                         {"", "", 2},
-		"complete agent loop":                 {"agent_loop", "", 3},
-		"SDK retry retains forced Read":       {"sdk_retry", "", 3},
-		"first of multiple calls":             {"multiple_calls", "", 2},
-		"empty tool_calls falls back to text": {"empty_tool_calls", "", 2},
-		"file_path argument alias":            {"file_path", "", 2},
-		"hardcoded greeting":                  {"hardcoded", "Expected", 1},
-		"prints tool-call preamble":           {"preamble", "Expected", 1},
-		"labels file output":                  {"labels", "Expected", 1},
-		"omits part of the file":              {"truncated", "Expected", 1},
-		"nonzero exit":                        {"nonzero_exit", "exit code 0, got 4", 1},
-		"missing Read schema":                 {"missing_schema", "include a Read function", 0},
-		"reads without an LLM request":        {"skip_read_request", "no requests reached the LLM", 0},
-		"ignores text response":               {"ignore_text", "Expected output to contain", 2},
-		"always prints the file":              {"always_file", "Expected output to contain", 2},
-		"skips text LLM request":              {"skip_text_request", "text-only prompt to reach the LLM", 1},
+		"single call":                           {"", "", 2},
+		"complete agent loop":                   {"agent_loop", "", 3},
+		"agent loop recovers from a read error": {"recover_read_error", "", 4},
+		"SDK retry retains forced Read":         {"sdk_retry", "", 3},
+		"first of multiple calls":               {"multiple_calls", "", 2},
+		"empty tool_calls falls back to text":   {"empty_tool_calls", "", 2},
+		"file_path argument alias":              {"file_path", "", 2},
+		"hardcoded greeting":                    {"hardcoded", "Expected", 1},
+		"prints tool-call preamble":             {"preamble", "Expected", 1},
+		"labels file output":                    {"labels", "Expected", 1},
+		"omits part of the file":                {"truncated", "Expected", 1},
+		"nonzero exit":                          {"nonzero_exit", "exit code 0, got 4", 1},
+		"missing Read schema":                   {"missing_schema", "include a Read function", 0},
+		"reads without an LLM request":          {"skip_read_request", "no requests reached the LLM", 0},
+		"ignores text response":                 {"ignore_text", "Expected output to contain", 2},
+		"always prints the file":                {"always_file", "Expected output to contain", 2},
+		"skips text LLM request":                {"skip_text_request", "text-only prompt to reach the LLM", 1},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -83,8 +84,9 @@ func TestExecuteReadToolInteraction(t *testing.T) {
 				}
 				prompt := payload.Messages[0].Content
 				message := map[string]any{"role": "assistant"}
-				if string(payload.ToolChoice) == `"none"` {
-					last := payload.Messages[len(payload.Messages)-1]
+				last := payload.Messages[len(payload.Messages)-1]
+				recovering := string(payload.ToolChoice) == `"auto"` && strings.HasPrefix(last.Content, "Error reading file:")
+				if !recovering && (string(payload.ToolChoice) == `"none"` || string(payload.ToolChoice) == `"auto"`) {
 					if last.Role == "tool" {
 						message["content"] = last.Content
 					} else {
@@ -103,16 +105,19 @@ func TestExecuteReadToolInteraction(t *testing.T) {
 							Name string `json:"name"`
 						} `json:"function"`
 					}
-					if err := json.Unmarshal(payload.ToolChoice, &choice); err != nil || choice.Function.Name != "read_file" {
+					if err := json.Unmarshal(payload.ToolChoice, &choice); !recovering && (err != nil || choice.Function.Name != "read_file") {
 						return nil, fmt.Errorf("Read tool was not selected: %s", payload.ToolChoice)
 					}
 					path := regexp.MustCompile(`[a-z]+\.py`).FindString(prompt)
+					if tc.behavior == "recover_read_error" && !recovering {
+						path = "missing.py"
+					}
 					parameter := "path"
 					if tc.behavior == "file_path" {
 						parameter = "file_path"
 					}
 					arguments, _ := json.Marshal(map[string]string{parameter: "./" + path})
-					call := map[string]any{"id": "call_read", "type": "function", "function": map[string]string{"name": "read_file", "arguments": string(arguments)}}
+					call := map[string]any{"id": fmt.Sprintf("call_read_%d", len(payload.Messages)), "type": "function", "function": map[string]string{"name": "read_file", "arguments": string(arguments)}}
 					calls := []any{call}
 					if tc.behavior == "multiple_calls" {
 						calls = append(calls, map[string]any{"id": "ignored", "type": "function", "function": map[string]string{"name": "read_file", "arguments": `{"path":"missing.py"}`}})
@@ -188,8 +193,13 @@ while True:
     if message.get("tool_calls"):
         call = message["tool_calls"][0]
         arguments = json.loads(call["function"]["arguments"])
-        content = open(arguments[parameter]).read()
-        if behavior == "agent_loop":
+        try:
+            content = open(arguments[parameter]).read()
+        except OSError as error:
+            if behavior != "recover_read_error":
+                raise
+            content = "Error reading file: " + str(error)
+        if behavior in ("agent_loop", "recover_read_error"):
             messages.extend([message, {"role": "tool", "tool_call_id": call["id"], "content": content}])
             continue
         if behavior == "hardcoded":

@@ -29,6 +29,7 @@ func testExecuteReadTool(stageHarness *test_case_harness.TestCaseHarness) error 
 		"print('Hello there!')",
 	})
 	fileContents += "\n# read-" + filepath.Base(workspaceManager.GetWorkspaceDirPath())
+	filePath := filepath.Join(workspaceManager.GetWorkspaceDirPath(), fileName)
 
 	workspaceManager.MustCreateFilesWithLogger(
 		[]workspace_manager.WorkspaceFile{
@@ -43,10 +44,10 @@ func testExecuteReadTool(stageHarness *test_case_harness.TestCaseHarness) error 
 
 	prompt := utils.GetPromptWithGuardRailPrompt(
 		[]string{
-			fmt.Sprintf("What is the content of `%s`?", fileName),
-			fmt.Sprintf("Read `%s` and return its contents.", fileName),
-			fmt.Sprintf("Show me what is inside `%s`.", fileName),
-			fmt.Sprintf("What does `%s` contain?", fileName),
+			fmt.Sprintf("What is the content of `%s`?", filePath),
+			fmt.Sprintf("Read `%s` and return its contents.", filePath),
+			fmt.Sprintf("Show me what is inside `%s`.", filePath),
+			fmt.Sprintf("What does `%s` contain?", filePath),
 		},
 		"Respond with only file contents, no surrounding text/backticks.",
 	)

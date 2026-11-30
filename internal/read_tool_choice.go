@@ -9,8 +9,8 @@ import (
 )
 
 // readToolChoice requests a real Read call until its result reaches the model,
-// then lets a completed agent loop finish with text. SDK retries keep the same
-// choice. A text-only case disables tools from its first request.
+// then allows normal follow-up actions to finish the task or recover from errors.
+// SDK retries keep the same choice. A text-only case always disables tools.
 func readToolChoice(requireRead bool) proxy_server.RequestTransform {
 	return func(endpoint string, body []byte) ([]byte, error) {
 		var request map[string]json.RawMessage
@@ -20,9 +20,13 @@ func readToolChoice(requireRead bool) proxy_server.RequestTransform {
 		if request == nil {
 			return nil, fmt.Errorf("Expected a JSON object for the LLM request")
 		}
-		choice := any("none")
+		mode := "none"
+		if requireRead {
+			mode = "auto"
+		}
+		choice := any(mode)
 		if endpoint == "/api/v1/messages" {
-			choice = map[string]any{"type": "none"}
+			choice = map[string]any{"type": mode}
 		}
 		if requireRead && !hasToolResult(request) {
 			name, err := request_assertion.ReadToolName(string(body))

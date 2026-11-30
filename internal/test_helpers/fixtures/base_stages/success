@@ -16,7 +16,7 @@ Debug = true
 [33m[tester::#MD6] [0m[94mCreated mango.py:[0m
 [33m[tester::#MD6] [mango.py] [0m[0mprint('Hello, World!')[0m
 [33m[tester::#MD6] [mango.py] [0m[0m# read-workspace-grape-230[0m
-[33m[tester::#MD6] [0m[94m$ ./your_program.sh -p 'What does `mango.py` contain? Respond with only file contents, no surrounding text/backticks.'[0m
+[33m[tester::#MD6] [0m[94m$ ./your_program.sh -p 'What does `/tmp/workspace-grape-230/mango.py` contain? Respond with only file contents, no surrounding text/backticks.'[0m
 [33m[tester::#MD6] [0m[92m✔ Value is "print('Hello, World!')\n# read-workspace-grape-230"[0m
 [33m[tester::#MD6] [0m[92mRead tool schema is valid[0m
 [33m[tester::#MD6] [0m[94m$ ./your_program.sh -p 'Reply with text-workspace-grape-230. Do not use any tools.'[0m

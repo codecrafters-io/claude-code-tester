@@ -9,32 +9,32 @@ import (
 
 const md6ReadSchema = `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`
 
-// Each supported API is asked for the learner's advertised Read tool exactly once.
-func TestReadToolChoiceRequestsOneRead(t *testing.T) {
+// Each supported API requests the advertised Read tool and then permits normal follow-ups.
+func TestReadToolChoiceRequestsInitialRead(t *testing.T) {
 	// Arrange
 	cases := map[string]struct {
-		endpoint string
-		body     string
-		choice   string
-		none     string
-		followup string
+		endpoint       string
+		body           string
+		choice         string
+		followupChoice string
+		followup       string
 	}{
 		"chat completions": {
 			"/api/v1/chat/completions",
 			`{"model":"anthropic/claude-haiku-4.5","messages":[{"role":"user","content":"read apple.py"}],"tools":[{"type":"function","function":{"name":"read_file","description":"Read a file","parameters":` + md6ReadSchema + `}}],"stream":true}`,
-			`{"type":"function","function":{"name":"read_file"}}`, `"none"`,
+			`{"type":"function","function":{"name":"read_file"}}`, `"auto"`,
 			`{"messages":[{"role":"tool","tool_call_id":"read","content":"file contents"}]}`,
 		},
 		"responses": {
 			"/api/v1/responses",
 			`{"model":"anthropic/claude-haiku-4.5","input":"read apple.py","tools":[{"type":"function","name":"ReadFile","description":"Read a file","parameters":` + md6ReadSchema + `}],"stream":true}`,
-			`{"type":"function","name":"ReadFile"}`, `"none"`,
+			`{"type":"function","name":"ReadFile"}`, `"auto"`,
 			`{"input":[{"type":"function_call_output","call_id":"read","output":"file contents"}]}`,
 		},
 		"anthropic messages": {
 			"/api/v1/messages",
 			`{"model":"anthropic/claude-haiku-4.5","messages":[{"role":"user","content":"read apple.py"}],"tools":[{"name":"load_source","description":"Read a file","input_schema":` + md6ReadSchema + `}],"stream":true,"thinking":{"type":"enabled","budget_tokens":1024}}`,
-			`{"type":"tool","name":"load_source","disable_parallel_tool_use":true}`, `{"type":"none"}`,
+			`{"type":"tool","name":"load_source","disable_parallel_tool_use":true}`, `{"type":"auto"}`,
 			`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"read","content":"file contents"}]}]}`,
 		},
 	}
@@ -57,7 +57,7 @@ func TestReadToolChoiceRequestsOneRead(t *testing.T) {
 			require.NoError(t, json.Unmarshal(first, &requested))
 			require.NoError(t, json.Unmarshal(second, &followup))
 			require.JSONEq(t, tc.choice, string(requested["tool_choice"]))
-			require.JSONEq(t, tc.none, string(followup["tool_choice"]))
+			require.JSONEq(t, tc.followupChoice, string(followup["tool_choice"]))
 			for _, field := range []string{"model", "messages", "input", "tools", "stream"} {
 				if original[field] != nil {
 					require.JSONEq(t, string(original[field]), string(requested[field]), field)
