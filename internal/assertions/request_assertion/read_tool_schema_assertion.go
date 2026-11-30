@@ -54,6 +54,7 @@ func ReadToolName(body string) (string, error) {
 		return "", fmt.Errorf("Expected a JSON request with a Read tool schema: %w", err)
 	}
 
+	var descriptiveTools []readToolDefinition
 	for _, tool := range request.Tools {
 		definition := tool.readToolDefinition
 		schema := definition.Parameters
@@ -72,30 +73,54 @@ func ReadToolName(body string) (string, error) {
 
 		name := normalizeReadToolField(definition.Name)
 		description := strings.ToLower(definition.Description)
-		if name != "read" && name != "readfile" && !(strings.Contains(description, "read") && strings.Contains(description, "file")) {
-			continue
+		definition.Parameters = schema
+		// Other tools often mention Read in their usage guidance. Prefer the
+		// explicit Read name before considering descriptions of custom tools.
+		if name == "read" || name == "readfile" {
+			return validateReadToolDefinition(definition)
 		}
-		if strings.TrimSpace(definition.Name) == "" || strings.TrimSpace(definition.Description) == "" {
-			return "", fmt.Errorf("Expected the Read tool to have a non-empty name and description")
+		if strings.Contains(description, "read") && strings.Contains(description, "file") {
+			descriptiveTools = append(descriptiveTools, definition)
 		}
-		if schema.Type != "object" {
-			return "", fmt.Errorf("Expected the Read tool's parameter schema to have type object")
+	}
+
+	var firstSchemaError error
+	for _, definition := range descriptiveTools {
+		name, err := validateReadToolDefinition(definition)
+		if err == nil {
+			return name, nil
 		}
-		for propertyName, rawProperty := range schema.Properties {
-			switch normalizeReadToolField(propertyName) {
-			case "path", "filepath", "filename":
-				var property struct {
-					Type string `json:"type"`
-				}
-				if json.Unmarshal(rawProperty, &property) == nil && property.Type == "string" && slices.Contains(schema.Required, propertyName) {
-					return definition.Name, nil
-				}
-			}
+		if firstSchemaError == nil {
+			firstSchemaError = err
 		}
-		return "", fmt.Errorf("Expected the Read tool schema to require a string file path parameter (for example, file_path or path)")
+	}
+	if firstSchemaError != nil {
+		return "", firstSchemaError
 	}
 
 	return "", fmt.Errorf("Expected tools to include a Read function with a description and a required string file path parameter")
+}
+
+func validateReadToolDefinition(definition readToolDefinition) (string, error) {
+	if strings.TrimSpace(definition.Name) == "" || strings.TrimSpace(definition.Description) == "" {
+		return "", fmt.Errorf("Expected the Read tool to have a non-empty name and description")
+	}
+	schema := definition.Parameters
+	if schema.Type != "object" {
+		return "", fmt.Errorf("Expected the Read tool's parameter schema to have type object")
+	}
+	for propertyName, rawProperty := range schema.Properties {
+		switch normalizeReadToolField(propertyName) {
+		case "path", "filepath", "filename":
+			var property struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(rawProperty, &property) == nil && property.Type == "string" && slices.Contains(schema.Required, propertyName) {
+				return definition.Name, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("Expected the Read tool schema to require a string file path parameter (for example, file_path or path)")
 }
 
 func normalizeReadToolField(value string) string {

@@ -94,3 +94,35 @@ func TestReadToolSchemaAssertionChecksEveryRequest(t *testing.T) {
 	// Assert
 	require.ErrorContains(t, err, "LLM request 2")
 }
+
+// A tool mentioning Read in its description must not hide the actual Read tool.
+func TestReadToolNamePrefersExplicitReadTool(t *testing.T) {
+	// Arrange
+	for _, name := range []string{"Read", "read_file", "ReadFile"} {
+		t.Run(name, func(t *testing.T) {
+			body := strings.Replace(validReadToolRequest, `"tools":[`, `"tools":[{"type":"function","function":{"name":"Agent","description":"Use Read to read files","parameters":{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]}}},{"type":"function","function":{"name":"Edit","description":"Read the file before editing","parameters":{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"]}}},`, 1)
+			body = strings.Replace(body, `"name":"Read"`, `"name":"`+name+`"`, 1)
+
+			// Act
+			actual, err := ReadToolName(body)
+
+			// Assert
+			require.NoError(t, err)
+			require.Equal(t, name, actual)
+		})
+	}
+}
+
+// A renamed Read tool is found after unrelated tools with Read-related descriptions.
+func TestReadToolNameSkipsUnrelatedDescriptiveMatches(t *testing.T) {
+	// Arrange
+	body := strings.Replace(validReadToolRequest, `"tools":[`, `"tools":[{"type":"function","function":{"name":"Bash","description":"Prefer Read to read files","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}},`, 1)
+	body = strings.Replace(body, `"name":"Read"`, `"name":"load_source"`, 1)
+
+	// Act
+	name, err := ReadToolName(body)
+
+	// Assert
+	require.NoError(t, err)
+	require.Equal(t, "load_source", name)
+}
