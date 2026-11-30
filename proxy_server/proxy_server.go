@@ -66,6 +66,7 @@ func newProxyServer() (*proxyServer, *RequestRecorder) {
 func newProxyServerWithRequestTransform(transform RequestTransform) (*proxyServer, *RequestRecorder) {
 	targetUrl, _ := url.Parse("https://openrouter.ai")
 	apiKey := mustGetOpenrouterApiKey()
+	requestRecorder := &RequestRecorder{}
 
 	// Prepare the interceptor reverse proxy
 	reverseProxy := httputil.NewSingleHostReverseProxy(targetUrl)
@@ -73,6 +74,7 @@ func newProxyServerWithRequestTransform(transform RequestTransform) (*proxyServe
 	if transform != nil {
 		reverseProxy.Transport = &requestTransformTransport{base: reverseProxy.Transport, transform: transform}
 	}
+	reverseProxy.Transport = &responseRecordingTransport{base: reverseProxy.Transport, recorder: requestRecorder}
 	reverseProxy.Director = nil
 	reverseProxy.Rewrite = func(req *httputil.ProxyRequest) {
 		req.SetURL(targetUrl)
@@ -99,8 +101,6 @@ func newProxyServerWithRequestTransform(transform RequestTransform) (*proxyServe
 		// For Claude Code
 		"/api/v1/messages": {modelValidator},
 	})
-
-	requestRecorder := &RequestRecorder{}
 
 	// Recording sits outside validation, so a request is captured as the user's
 	// program sent it whether or not the proxy goes on to reject it.

@@ -15,7 +15,8 @@ import (
 )
 
 func testAdvertiseReadTool(stageHarness *test_case_harness.TestCaseHarness) error {
-	requestRecorder := proxy_server.StartProxyServer(stageHarness)
+	requestRecorder, closeProxy := proxy_server.StartProxyServerWithRequestTransform(stageHarness, readToolChoice(false))
+	defer closeProxy()
 	settings_manager.InitializeBypassPermissionSettings(stageHarness)
 	stageHarness.Executable.TimeoutInMilliseconds = 30 * 1000
 	workspaceManager := workspace_manager.NewWorkspaceManager()
@@ -35,8 +36,9 @@ func testAdvertiseReadTool(stageHarness *test_case_harness.TestCaseHarness) erro
 	promptTestCase := test_cases.NonInteractiveTestCase{
 		InputPrompt:      prompt,
 		ExpectedExitCode: 0,
-		StdoutAssertion: string_assertion.ContainsAllAssertion{
-			ExpectedValues: []string{expectedReply},
+		StdoutAssertion: string_assertion.ModelResponseAssertion{
+			Recorder:     requestRecorder,
+			PromptMarker: expectedReply,
 		},
 	}
 

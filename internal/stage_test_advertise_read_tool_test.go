@@ -37,8 +37,8 @@ func TestAdvertiseReadToolInteraction(t *testing.T) {
 		"missing tools despite correct response":   {"missing_tools", "include a Read function"},
 		"optional path despite correct response":   {"optional_path", "require a string file path"},
 		"schema error survives upstream rejection": {"rejected_schema", "require a string file path"},
-		"hardcoded positive number":                {"wrong_stdout", "Expected output to contain"},
-		"ignores the model response":               {"empty_stdout", "Expected output to contain"},
+		"hardcoded positive number":                {"wrong_stdout", "Expected stdout to match"},
+		"ignores the model response":               {"empty_stdout", "Expected stdout to match"},
 		"never contacts the model":                 {"no_request", "no requests reached the LLM"},
 		"nonzero exit":                             {"nonzero_exit", "exit code 0, got 4"},
 	}
@@ -98,7 +98,13 @@ func TestAdvertiseReadToolInteraction(t *testing.T) {
 				require.Empty(t, requests)
 			} else {
 				require.Len(t, requests, 1)
-				require.Contains(t, <-requests, `"model": "anthropic/claude-haiku-4.5"`)
+				var forwarded struct {
+					Model      string `json:"model"`
+					ToolChoice string `json:"tool_choice"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(<-requests), &forwarded))
+				require.Equal(t, "anthropic/claude-haiku-4.5", forwarded.Model)
+				require.Equal(t, "none", forwarded.ToolChoice)
 			}
 		})
 	}

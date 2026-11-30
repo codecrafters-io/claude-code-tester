@@ -32,6 +32,7 @@ func TestExecuteReadToolInteraction(t *testing.T) {
 		"SDK retry retains forced Read":         {"sdk_retry", "", 3},
 		"first of multiple calls":               {"multiple_calls", "", 2},
 		"empty tool_calls falls back to text":   {"empty_tool_calls", "", 2},
+		"model varies its text response":        {"varied_text", "", 2},
 		"file_path argument alias":              {"file_path", "", 2},
 		"hardcoded greeting":                    {"hardcoded", "Expected", 1},
 		"prints tool-call preamble":             {"preamble", "Expected", 1},
@@ -40,8 +41,8 @@ func TestExecuteReadToolInteraction(t *testing.T) {
 		"nonzero exit":                          {"nonzero_exit", "exit code 0, got 4", 1},
 		"missing Read schema":                   {"missing_schema", "include a Read function", 0},
 		"reads without an LLM request":          {"skip_read_request", "no requests reached the LLM", 0},
-		"ignores text response":                 {"ignore_text", "Expected output to contain", 2},
-		"always prints the file":                {"always_file", "Expected output to contain", 2},
+		"ignores text response":                 {"ignore_text", "Expected stdout to match", 2},
+		"always prints the file":                {"always_file", "Expected stdout to match", 2},
 		"skips text LLM request":                {"skip_text_request", "text-only prompt to reach the LLM", 1},
 	}
 	for name, tc := range cases {
@@ -95,6 +96,9 @@ func TestExecuteReadToolInteraction(t *testing.T) {
 							return nil, fmt.Errorf("read request was not forced to use Read")
 						}
 						message["content"] = "Here is the requested reply: " + token
+						if tc.behavior == "varied_text" {
+							message["content"] = strings.TrimPrefix(token, "text-")
+						}
 						if tc.behavior == "empty_tool_calls" {
 							message["tool_calls"] = []any{}
 						}

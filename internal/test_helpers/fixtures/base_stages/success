@@ -8,7 +8,7 @@ Debug = true
 
 [33m[tester::#AQ1] [0m[94mRunning tests for Stage #AQ1 (aq1)[0m
 [33m[tester::#AQ1] [0m[94m$ ./your_program.sh -p 'Respond with workspace-grape-801. Do not use any tools.'[0m
-[33m[tester::#AQ1] [0m[92m✔ Value contains "workspace-grape-801"[0m
+[33m[tester::#AQ1] [0m[92mPrinted the LLM's text response[0m
 [33m[tester::#AQ1] [0m[92mRead tool schema is valid[0m
 [33m[tester::#AQ1] [0m[92mTest passed.[0m
 
@@ -20,7 +20,7 @@ Debug = true
 [33m[tester::#MD6] [0m[92m✔ Value is "print('Hello, World!')\n# read-workspace-grape-230"[0m
 [33m[tester::#MD6] [0m[92mRead tool schema is valid[0m
 [33m[tester::#MD6] [0m[94m$ ./your_program.sh -p 'Reply with text-workspace-grape-230. Do not use any tools.'[0m
-[33m[tester::#MD6] [0m[92m✔ Value contains "text-workspace-grape-230"[0m
+[33m[tester::#MD6] [0m[92mPrinted the LLM's text response[0m
 [33m[tester::#MD6] [0m[92mTest passed.[0m
 
 [33m[tester::#FF2] [0m[94mRunning tests for Stage #FF2 (ff2)[0m

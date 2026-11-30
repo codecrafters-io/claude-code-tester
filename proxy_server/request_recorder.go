@@ -2,6 +2,7 @@ package proxy_server
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"slices"
@@ -15,6 +16,7 @@ type RequestRecorder struct {
 	requestBodies      []string
 	modelRequestBodies []string
 	modelRequestTimes  []int64
+	modelResponses     []*recordingResponseBody
 }
 
 // WrapHandler copies each request body before passing the request on. The body
@@ -26,19 +28,24 @@ func (r *RequestRecorder) WrapHandler(next http.Handler) http.Handler {
 		if request.Body != nil {
 			if requestBodyBytes, err := io.ReadAll(request.Body); err == nil {
 				request.Body = io.NopCloser(bytes.NewBuffer(requestBodyBytes))
-				modelRequest := false
-				if request.Method == http.MethodPost {
-					switch request.URL.Path {
-					case "/api/v1/chat/completions", "/api/v1/responses", "/api/v1/messages":
-						modelRequest = true
-					}
-				}
-				r.appendRequestBody(string(requestBodyBytes), modelRequest, arrivalTime)
+				body := string(requestBodyBytes)
+				r.appendRequestBody(body, isModelRequest(request), arrivalTime)
+				request = request.WithContext(context.WithValue(request.Context(), recordedBodyKey{}, body))
 			}
 		}
 
 		next.ServeHTTP(writer, request)
 	})
+}
+
+func isModelRequest(request *http.Request) bool {
+	if request.Method == http.MethodPost {
+		switch request.URL.Path {
+		case "/api/v1/chat/completions", "/api/v1/responses", "/api/v1/messages":
+			return true
+		}
+	}
+	return false
 }
 
 // RequestBodies returns the bodies recorded so far, oldest first.

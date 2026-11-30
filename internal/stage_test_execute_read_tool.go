@@ -72,15 +72,16 @@ func testExecuteReadTool(stageHarness *test_case_harness.TestCaseHarness) error 
 
 	// This reply differs from the file marker, so always printing the file cannot pass.
 	expectedReply := "text-" + filepath.Base(workspaceManager.GetWorkspaceDirPath())
+	textRecorder, closeTextProxy := proxy_server.StartProxyServerWithRequestTransform(stageHarness, readToolChoice(false))
+	defer closeTextProxy()
 	textTestCase := test_cases.NonInteractiveTestCase{
 		InputPrompt:      fmt.Sprintf("Reply with %s. Do not use any tools.", expectedReply),
 		ExpectedExitCode: 0,
-		StdoutAssertion: string_assertion.ContainsAllAssertion{
-			ExpectedValues: []string{expectedReply},
+		StdoutAssertion: string_assertion.ModelResponseAssertion{
+			Recorder:     textRecorder,
+			PromptMarker: expectedReply,
 		},
 	}
-	textRecorder, closeTextProxy := proxy_server.StartProxyServerWithRequestTransform(stageHarness, readToolChoice(false))
-	defer closeTextProxy()
 	textErr := textTestCase.Run(stageHarness)
 	if len(textRecorder.ModelRequestBodies()) == 0 {
 		return fmt.Errorf("Expected the text-only prompt to reach the LLM, but no requests were recorded")
