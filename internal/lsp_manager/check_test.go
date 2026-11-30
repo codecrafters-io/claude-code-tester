@@ -50,6 +50,53 @@ func TestCheckAcceptsEOFClosingAfterInitialization(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// An initialized server log with no document traffic, for checks on tool-call accounting.
+func initializedLog(t *testing.T, extra ...Message) Config {
+	t.Helper()
+	config := Config{Root: t.TempDir(), Log: filepath.Join(t.TempDir(), "events.jsonl")}
+	require.NoError(t, appendEvent(config.Log, "received", Message{Method: "initialize", ID: json.RawMessage(`1`)}, ""))
+	require.NoError(t, appendEvent(config.Log, "sent", Message{ID: json.RawMessage(`1`), Result: json.RawMessage(`{"capabilities":{}}`)}, ""))
+	require.NoError(t, appendEvent(config.Log, "received", Message{Method: "initialized"}, ""))
+	for _, message := range extra {
+		require.NoError(t, appendEvent(config.Log, "received", message, ""))
+	}
+	require.NoError(t, appendEvent(config.Log, "ended", Message{}, ""))
+	return config
+}
+
+// An LSP tool call that never reaches the server says which request is missing.
+func TestCheckNamesAMissingServerRequest(t *testing.T) {
+	// Arrange
+	config := initializedLog(t)
+	request := `{"messages":[{"role":"assistant","tool_calls":[{"id":"lsp-call","function":{"arguments":"{\"operation\":\"goToDefinition\",\"filePath\":\"checkout.py\",\"line\":5,\"character\":12}"}}]}]}`
+	// Act
+	err := Check(Case{}, "gz6", config, []string{request})
+	// Assert
+	require.ErrorContains(t, err, "the model made 1 LSP tool call(s), but your program sent 0 request(s) to the language server")
+}
+
+// A request the model never asked for is reported as an extra request.
+func TestCheckNamesAnExtraServerRequest(t *testing.T) {
+	// Arrange
+	config := initializedLog(t, Message{Method: "textDocument/definition", ID: json.RawMessage(`2`)})
+	// Act
+	err := Check(Case{}, "gz6", config, []string{`{"messages":[]}`})
+	// Assert
+	require.ErrorContains(t, err, "your program sent 1 request(s) to the language server, but the model made only 0 LSP tool call(s)")
+}
+
+// A model that answers without calling the tool is reported as making no LSP calls.
+func TestCheckReportsAModelThatNeverCalledTheTool(t *testing.T) {
+	// Arrange
+	config := initializedLog(t)
+	request := `{"messages":[{"role":"user","content":"Use LSP findReferences on pricing.py"},{"role":"assistant","content":"Would you like me to proceed?"}]}`
+	// Act
+	err := Check(Cases("rb6")[0], "rb6", config, []string{request})
+	// Assert
+	require.ErrorContains(t, err, "missing findReferences on pricing.py at line 1, character 5 in the model conversation; the model's LSP calls were: none")
+	require.ErrorContains(t, err, "check that the LSP tool's operation enum includes findReferences")
+}
+
 func migratedProject(t *testing.T) (Case, string, []call) {
 	t.Helper()
 	c := Cases("ql9")[0]
@@ -75,25 +122,20 @@ func migratedProject(t *testing.T) (Case, string, []call) {
 	return c, root, tools
 }
 
-// Each file can be read immediately before its own first edit.
-func TestMigrationAcceptsReadBeforeEachFilesWrite(t *testing.T) {
+// Whether the model reads a file before editing it is its choice, so it isn't graded.
+func TestMigrationAcceptsWritesWithoutEarlierReads(t *testing.T) {
 	// Arrange
 	c, root, tools := migratedProject(t)
+	var writesOnly []call
+	for _, tool := range tools {
+		if tool.Arguments["content"] != nil || tool.Arguments["command"] != nil {
+			writesOnly = append(writesOnly, tool)
+		}
+	}
 	// Act
-	err := checkMigration(c, root, tools)
+	err := checkMigration(c, root, writesOnly)
 	// Assert
 	require.NoError(t, err)
-}
-
-// Reading a file only after its first edit does not satisfy the pre-edit Read.
-func TestMigrationRejectsReadAfterFirstWrite(t *testing.T) {
-	// Arrange
-	c, root, tools := migratedProject(t)
-	tools[0], tools[1] = tools[1], tools[0]
-	// Act
-	err := checkMigration(c, root, tools)
-	// Assert
-	require.ErrorContains(t, err, "before editing pricing.py")
 }
 
 // Equivalent Price construction passes without requiring a predetermined source spelling.
@@ -148,12 +190,13 @@ func TestPlaceholderRequiresMatchingCallID(t *testing.T) {
 	// Act
 	err := checkPlaceholderResponse(calls([]string{request}))
 	// Assert
-	require.ErrorContains(t, err, "with the matching tool_call_id")
+	require.ErrorContains(t, err, `got no tool result; send a tool message with tool_call_id "provider-call"`)
 }
 
-// Both plain-text and JSON-wrapped placeholders satisfy advertisement before navigation exists.
+// Any non-empty placeholder satisfies advertisement before navigation exists,
+// in plain text or JSON-wrapped, whatever its wording.
 func TestPlaceholderAcceptsUnimplementedNavigation(t *testing.T) {
-	for _, result := range []string{"LSP is not implemented yet", `"LSP is not implemented yet"`} {
+	for _, result := range []string{"LSP is not implemented yet", `"LSP is not implemented yet"`, "LSP is not implemented", "TODO"} {
 		t.Run(result, func(t *testing.T) {
 			// Arrange
 			tools := []call{{Arguments: map[string]any{"operation": "goToDefinition"}, Result: result}}
@@ -163,6 +206,16 @@ func TestPlaceholderAcceptsUnimplementedNavigation(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+// A run where the model never calls the tool points at the advertisement.
+func TestPlaceholderRequiresAnLSPCall(t *testing.T) {
+	// Arrange
+	tools := []call{{ID: "read-call", Arguments: map[string]any{"file_path": "checkout.py"}, Result: "contents"}}
+	// Act
+	err := checkPlaceholderResponse(tools)
+	// Assert
+	require.ErrorContains(t, err, "never called the LSP tool")
 }
 
 // Read must return the source contents rather than an unrelated success message.

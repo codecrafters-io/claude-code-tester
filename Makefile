@@ -2,7 +2,7 @@
 
 # Skill stacking needs 2.1.199 and the $0/$1 argument shorthand landed after
 # 2.1.14, so the skills stages fail against anything older.
-claude_code_version := 2.1.266
+claude_code_version := 2.1.318
 
 current_version_number := $(shell git tag --list "v*" | sort -V | tail -n 1 | cut -c 2-)
 next_version_number := $(shell echo $$(($(current_version_number)+1)))
@@ -107,7 +107,7 @@ setup:
 
 # LSP extension test cases
 define LSP_STAGES
-[{\"slug\":\"dz5\",\"tester_log_prefix\":\"stage-1\",\"title\":\"Stage #1: Connect the LSP client\"},{\"slug\":\"iy3\",\"tester_log_prefix\":\"stage-2\",\"title\":\"Stage #2: Advertise the LSP tool\"},{\"slug\":\"gz6\",\"tester_log_prefix\":\"stage-3\",\"title\":\"Stage #3: Find the implementation\"},{\"slug\":\"rb6\",\"tester_log_prefix\":\"stage-4\",\"title\":\"Stage #4: Find the affected callers\"},{\"slug\":\"bn2\",\"tester_log_prefix\":\"stage-5\",\"title\":\"Stage #5: Keep the analysis current\"},{\"slug\":\"ql9\",\"tester_log_prefix\":\"stage-6\",\"title\":\"Stage #6: Repair edits with diagnostics\"}]
+[{\"slug\":\"iy3\",\"tester_log_prefix\":\"stage-1\",\"title\":\"Stage #1: Add the LSP tool\"},{\"slug\":\"gz6\",\"tester_log_prefix\":\"stage-2\",\"title\":\"Stage #2: Find the implementation\"},{\"slug\":\"rb6\",\"tester_log_prefix\":\"stage-3\",\"title\":\"Stage #3: Find the affected callers\"},{\"slug\":\"bn2\",\"tester_log_prefix\":\"stage-4\",\"title\":\"Stage #4: Keep the analysis current\"},{\"slug\":\"ql9\",\"tester_log_prefix\":\"stage-5\",\"title\":\"Stage #5: Repair edits with diagnostics\"}]
 endef
 
 .PHONY: test_lsp_with_users_code record_lsp_fixtures
