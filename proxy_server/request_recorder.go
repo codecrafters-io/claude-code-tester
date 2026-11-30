@@ -10,8 +10,9 @@ import (
 
 // RequestRecorder keeps a copy of every request body that reaches the proxy.
 type RequestRecorder struct {
-	mutex         sync.Mutex
-	requestBodies []string
+	mutex              sync.Mutex
+	requestBodies      []string
+	modelRequestBodies []string
 }
 
 // WrapHandler copies each request body before passing the request on. The body
@@ -22,7 +23,14 @@ func (r *RequestRecorder) WrapHandler(next http.Handler) http.Handler {
 		if request.Body != nil {
 			if requestBodyBytes, err := io.ReadAll(request.Body); err == nil {
 				request.Body = io.NopCloser(bytes.NewBuffer(requestBodyBytes))
-				r.appendRequestBody(string(requestBodyBytes))
+				modelRequest := false
+				if request.Method == http.MethodPost {
+					switch request.URL.Path {
+					case "/api/v1/chat/completions", "/api/v1/responses", "/api/v1/messages":
+						modelRequest = true
+					}
+				}
+				r.appendRequestBody(string(requestBodyBytes), modelRequest)
 			}
 		}
 
@@ -38,9 +46,21 @@ func (r *RequestRecorder) RequestBodies() []string {
 	return slices.Clone(r.requestBodies)
 }
 
-func (r *RequestRecorder) appendRequestBody(requestBody string) {
+// ModelRequestBodies excludes HTTP probes and other non-generation requests.
+// Invalid bodies on model endpoints are retained for stage assertions to reject.
+func (r *RequestRecorder) ModelRequestBodies() []string {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+
+	return slices.Clone(r.modelRequestBodies)
+}
+
+func (r *RequestRecorder) appendRequestBody(requestBody string, modelRequest bool) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 
 	r.requestBodies = append(r.requestBodies, requestBody)
+	if modelRequest {
+		r.modelRequestBodies = append(r.modelRequestBodies, requestBody)
+	}
 }

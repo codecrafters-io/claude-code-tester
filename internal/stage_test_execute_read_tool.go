@@ -62,7 +62,7 @@ func testExecuteReadTool(stageHarness *test_case_harness.TestCaseHarness) error 
 	requestRecorder, closeProxy := proxy_server.StartProxyServerWithRequestTransform(stageHarness, readToolChoice(true))
 	readErr := promptTestCase.Run(stageHarness)
 	closeProxy()
-	if err := (request_assertion.ReadToolSchemaAssertion{}).Run(requestRecorder.RequestBodies(), stageHarness.Logger); err != nil {
+	if err := (request_assertion.ReadToolSchemaAssertion{}).Run(requestRecorder.ModelRequestBodies(), stageHarness.Logger); err != nil {
 		return err
 	}
 	if readErr != nil {
@@ -81,7 +81,7 @@ func testExecuteReadTool(stageHarness *test_case_harness.TestCaseHarness) error 
 	textRecorder, closeTextProxy := proxy_server.StartProxyServerWithRequestTransform(stageHarness, readToolChoice(false))
 	defer closeTextProxy()
 	textErr := textTestCase.Run(stageHarness)
-	if len(textRecorder.RequestBodies()) == 0 {
+	if len(textRecorder.ModelRequestBodies()) == 0 {
 		return fmt.Errorf("Expected the text-only prompt to reach the LLM, but no requests were recorded")
 	}
 	return textErr

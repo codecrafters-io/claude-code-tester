@@ -32,6 +32,8 @@ func TestAdvertiseReadToolInteraction(t *testing.T) {
 		wantError string
 	}{
 		"valid schema and response":                {},
+		"HTTP probe before model request":          {"http_probe", ""},
+		"HTTP probe without model request":         {"http_probe_only", "no requests reached the LLM"},
 		"missing tools despite correct response":   {"missing_tools", "include a Read function"},
 		"optional path despite correct response":   {"optional_path", "require a string file path"},
 		"schema error survives upstream rejection": {"rejected_schema", "require a string file path"},
@@ -92,7 +94,7 @@ func TestAdvertiseReadToolInteraction(t *testing.T) {
 			} else {
 				require.ErrorContains(t, err, tc.wantError)
 			}
-			if tc.behavior == "no_request" {
+			if tc.behavior == "no_request" || tc.behavior == "http_probe_only" {
 				require.Empty(t, requests)
 			} else {
 				require.Len(t, requests, 1)
@@ -107,10 +109,18 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 
 behavior = os.environ["AQ1_TEST_BEHAVIOR"]
-if behavior == "no_request":
+if behavior in ("http_probe", "http_probe_only"):
+    probe = urllib.request.Request(os.environ["OPENROUTER_BASE_URL"] + "/models", method="GET")
+    try:
+        with urllib.request.urlopen(probe) as response:
+            response.read()
+    except urllib.error.HTTPError:
+        pass
+if behavior in ("no_request", "http_probe_only"):
     print(re.search(r"workspace-[a-z]+-\d+", sys.argv[2]).group())
     sys.exit(0)
 

@@ -41,7 +41,7 @@ func testAdvertiseReadTool(stageHarness *test_case_harness.TestCaseHarness) erro
 	}
 
 	responseErr := promptTestCase.Run(stageHarness)
-	if err := (request_assertion.ReadToolSchemaAssertion{}).Run(requestRecorder.RequestBodies(), stageHarness.Logger); err != nil {
+	if err := (request_assertion.ReadToolSchemaAssertion{}).Run(requestRecorder.ModelRequestBodies(), stageHarness.Logger); err != nil {
 		return err
 	}
 

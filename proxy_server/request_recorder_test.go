@@ -37,13 +37,42 @@ func TestRequestRecorderRecordsBodiesAndLeavesThemReadable(t *testing.T) {
 // the returned slice must not be able to corrupt a later read.
 func TestRequestRecorderReturnsACopy(t *testing.T) {
 	recorder := &RequestRecorder{}
-	recorder.appendRequestBody("first")
+	recorder.appendRequestBody("first", true)
 
 	recorder.RequestBodies()[0] = "mutated"
+	recorder.ModelRequestBodies()[0] = "mutated"
 
 	assert.Equal(t, []string{"first"}, recorder.RequestBodies())
+	assert.Equal(t, []string{"first"}, recorder.ModelRequestBodies())
 }
 
 func TestRequestRecorderStartsEmpty(t *testing.T) {
 	assert.Empty(t, (&RequestRecorder{}).RequestBodies())
+}
+
+// Only POSTs to model-generation endpoints participate in model schema checks.
+func TestRequestRecorderSeparatesModelRequestsFromProbes(t *testing.T) {
+	// Arrange
+	recorder := &RequestRecorder{}
+	handler := recorder.WrapHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	requests := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/v1/messages", ""},
+		{http.MethodPost, "/api/v1/messages/count_tokens", `{"messages":[]}`},
+		{http.MethodPost, "/api/v1/chat/completions", `{"tools":[]}`},
+		{http.MethodPost, "/api/v1/responses", `{"input":"hello"}`},
+		{http.MethodPost, "/api/v1/messages", "not-json"},
+	}
+
+	// Act
+	for _, request := range requests {
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(request.method, request.path, strings.NewReader(request.body)))
+	}
+
+	// Assert
+	assert.Equal(t, []string{"", `{"messages":[]}`, `{"tools":[]}`, `{"input":"hello"}`, "not-json"}, recorder.RequestBodies())
+	assert.Equal(t, []string{`{"tools":[]}`, `{"input":"hello"}`, "not-json"}, recorder.ModelRequestBodies())
 }
