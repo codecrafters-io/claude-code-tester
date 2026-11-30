@@ -26,7 +26,13 @@ func StartProxyServer(stageHarness *test_case_harness.TestCaseHarness) *RequestR
 
 // StartProxyServerWithCleanup lets multi-run stages release the port between runs.
 func StartProxyServerWithCleanup(stageHarness *test_case_harness.TestCaseHarness) (*RequestRecorder, func()) {
-	proxyServer, requestRecorder := newProxyServer()
+	return StartProxyServerWithRequestTransform(stageHarness, nil)
+}
+
+// StartProxyServerWithRequestTransform applies stage-specific controls before
+// forwarding to OpenRouter. The recorder still captures the original request.
+func StartProxyServerWithRequestTransform(stageHarness *test_case_harness.TestCaseHarness, transform RequestTransform) (*RequestRecorder, func()) {
+	proxyServer, requestRecorder := newProxyServerWithRequestTransform(transform)
 	proxyServer.Start()
 	proxyServer.registerTeardown(stageHarness)
 
@@ -54,12 +60,19 @@ type proxyServer struct {
 }
 
 func newProxyServer() (*proxyServer, *RequestRecorder) {
+	return newProxyServerWithRequestTransform(nil)
+}
+
+func newProxyServerWithRequestTransform(transform RequestTransform) (*proxyServer, *RequestRecorder) {
 	targetUrl, _ := url.Parse("https://openrouter.ai")
 	apiKey := mustGetOpenrouterApiKey()
 
 	// Prepare the interceptor reverse proxy
 	reverseProxy := httputil.NewSingleHostReverseProxy(targetUrl)
 	reverseProxy.Transport = &emptyResponseRetryTransport{base: http.DefaultTransport}
+	if transform != nil {
+		reverseProxy.Transport = &requestTransformTransport{base: reverseProxy.Transport, transform: transform}
+	}
 	reverseProxy.Director = nil
 	reverseProxy.Rewrite = func(req *httputil.ProxyRequest) {
 		req.SetURL(targetUrl)

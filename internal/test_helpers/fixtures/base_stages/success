@@ -7,17 +7,20 @@ Debug = true
 [33m[tester::#YY2] [0m[92mTest passed.[0m
 
 [33m[tester::#AQ1] [0m[94mRunning tests for Stage #AQ1 (aq1)[0m
-[33m[tester::#AQ1] [0m[94m$ ./your_program.sh -p 'Count the number of tools available to you for this request. Respond with only a number.'[0m
-[33m[your_program] [0m[0m10[0m
-[33m[tester::#AQ1] [0m[92m✔ Value is at least 1[0m
+[33m[tester::#AQ1] [0m[94m$ ./your_program.sh -p 'Respond with workspace-grape-801. Do not use any tools.'[0m
+[33m[tester::#AQ1] [0m[92m✔ Value contains "workspace-grape-801"[0m
+[33m[tester::#AQ1] [0m[92mRead tool schema is valid[0m
 [33m[tester::#AQ1] [0m[92mTest passed.[0m
 
 [33m[tester::#MD6] [0m[94mRunning tests for Stage #MD6 (md6)[0m
 [33m[tester::#MD6] [0m[94mCreated mango.py:[0m
 [33m[tester::#MD6] [mango.py] [0m[0mprint('Hello, World!')[0m
+[33m[tester::#MD6] [mango.py] [0m[0m# read-workspace-grape-230[0m
 [33m[tester::#MD6] [0m[94m$ ./your_program.sh -p 'What does `mango.py` contain? Respond with only file contents, no surrounding text/backticks.'[0m
-[33m[your_program] [0m[0mprint('Hello, World!')[0m
-[33m[tester::#MD6] [0m[92m✔ Value is "print('Hello, World!')"[0m
+[33m[tester::#MD6] [0m[92m✔ Value is "print('Hello, World!')\n# read-workspace-grape-230"[0m
+[33m[tester::#MD6] [0m[92mRead tool schema is valid[0m
+[33m[tester::#MD6] [0m[94m$ ./your_program.sh -p 'Reply with text-workspace-grape-230. Do not use any tools.'[0m
+[33m[tester::#MD6] [0m[92m✔ Value contains "text-workspace-grape-230"[0m
 [33m[tester::#MD6] [0m[92mTest passed.[0m
 
 [33m[tester::#FF2] [0m[94mRunning tests for Stage #FF2 (ff2)[0m

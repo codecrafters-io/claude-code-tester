@@ -1,6 +1,10 @@
 package internal
 
 import (
+	"fmt"
+	"path/filepath"
+
+	"github.com/codecrafters-io/claude-code-tester/internal/assertions/request_assertion"
 	"github.com/codecrafters-io/claude-code-tester/internal/assertions/string_assertion"
 	"github.com/codecrafters-io/claude-code-tester/internal/settings_manager"
 	"github.com/codecrafters-io/claude-code-tester/internal/test_cases"
@@ -11,29 +15,35 @@ import (
 )
 
 func testAdvertiseReadTool(stageHarness *test_case_harness.TestCaseHarness) error {
-	proxy_server.StartProxyServer(stageHarness)
+	requestRecorder := proxy_server.StartProxyServer(stageHarness)
 	settings_manager.InitializeBypassPermissionSettings(stageHarness)
 	stageHarness.Executable.TimeoutInMilliseconds = 30 * 1000
 	workspaceManager := workspace_manager.NewWorkspaceManager()
 	workspaceManager.BootstrapExecutableWorkspace(stageHarness)
+	expectedReply := filepath.Base(workspaceManager.GetWorkspaceDirPath())
 
 	prompt := utils.GetPromptWithGuardRailPrompt(
 		[]string{
-			"What is the count of tools available to you in this request?",
-			"How many tools are available to you in this request?",
-			"Count the number of tools available to you for this request.",
-			"Give the number of tools accessible in this request.",
+			fmt.Sprintf("Reply with %s.", expectedReply),
+			fmt.Sprintf("Say %s.", expectedReply),
+			fmt.Sprintf("Respond with %s.", expectedReply),
+			fmt.Sprintf("Print %s in your answer.", expectedReply),
 		},
-		"Respond with only a number.",
+		"Do not use any tools.",
 	)
 
 	promptTestCase := test_cases.NonInteractiveTestCase{
 		InputPrompt:      prompt,
 		ExpectedExitCode: 0,
-		StdoutAssertion: string_assertion.MinimumValueAssertion{
-			ExpectedMinimumValue: 1,
+		StdoutAssertion: string_assertion.ContainsAllAssertion{
+			ExpectedValues: []string{expectedReply},
 		},
 	}
 
-	return promptTestCase.Run(stageHarness)
+	responseErr := promptTestCase.Run(stageHarness)
+	if err := (request_assertion.ReadToolSchemaAssertion{}).Run(requestRecorder.RequestBodies(), stageHarness.Logger); err != nil {
+		return err
+	}
+
+	return responseErr
 }

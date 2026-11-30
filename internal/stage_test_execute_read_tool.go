@@ -2,7 +2,9 @@ package internal
 
 import (
 	"fmt"
+	"path/filepath"
 
+	"github.com/codecrafters-io/claude-code-tester/internal/assertions/request_assertion"
 	"github.com/codecrafters-io/claude-code-tester/internal/assertions/string_assertion"
 	"github.com/codecrafters-io/claude-code-tester/internal/settings_manager"
 	"github.com/codecrafters-io/claude-code-tester/internal/test_cases"
@@ -14,7 +16,6 @@ import (
 )
 
 func testExecuteReadTool(stageHarness *test_case_harness.TestCaseHarness) error {
-	proxy_server.StartProxyServer(stageHarness)
 	settings_manager.InitializeBypassPermissionSettings(stageHarness)
 	stageHarness.Executable.TimeoutInMilliseconds = 30 * 1000
 
@@ -27,6 +28,7 @@ func testExecuteReadTool(stageHarness *test_case_harness.TestCaseHarness) error 
 		"print('Hello, program!')",
 		"print('Hello there!')",
 	})
+	fileContents += "\n# read-" + filepath.Base(workspaceManager.GetWorkspaceDirPath())
 
 	workspaceManager.MustCreateFilesWithLogger(
 		[]workspace_manager.WorkspaceFile{
@@ -57,5 +59,30 @@ func testExecuteReadTool(stageHarness *test_case_harness.TestCaseHarness) error 
 		},
 	}
 
-	return promptTestCase.Run(stageHarness)
+	requestRecorder, closeProxy := proxy_server.StartProxyServerWithRequestTransform(stageHarness, readToolChoice(true))
+	readErr := promptTestCase.Run(stageHarness)
+	closeProxy()
+	if err := (request_assertion.ReadToolSchemaAssertion{}).Run(requestRecorder.RequestBodies(), stageHarness.Logger); err != nil {
+		return err
+	}
+	if readErr != nil {
+		return readErr
+	}
+
+	// This reply differs from the file marker, so always printing the file cannot pass.
+	expectedReply := "text-" + filepath.Base(workspaceManager.GetWorkspaceDirPath())
+	textTestCase := test_cases.NonInteractiveTestCase{
+		InputPrompt:      fmt.Sprintf("Reply with %s. Do not use any tools.", expectedReply),
+		ExpectedExitCode: 0,
+		StdoutAssertion: string_assertion.ContainsAllAssertion{
+			ExpectedValues: []string{expectedReply},
+		},
+	}
+	textRecorder, closeTextProxy := proxy_server.StartProxyServerWithRequestTransform(stageHarness, readToolChoice(false))
+	defer closeTextProxy()
+	textErr := textTestCase.Run(stageHarness)
+	if len(textRecorder.RequestBodies()) == 0 {
+		return fmt.Errorf("Expected the text-only prompt to reach the LLM, but no requests were recorded")
+	}
+	return textErr
 }
