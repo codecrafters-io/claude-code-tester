@@ -107,7 +107,7 @@ func checkRecording(t *testing.T, c Case, root string, tools []call) (Config, []
 				params["context"] = map[string]any{"includeDeclaration": true}
 				result = state.references(true)
 			} else {
-				result = state.definition()
+				result = state.definition(document.URI)
 			}
 			emit("received", protocolMethod(operation), index+2, params, nil)
 			emit("sent", "", index+2, nil, result)

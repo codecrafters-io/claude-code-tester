@@ -81,19 +81,19 @@ func (p *projectState) references(includeDeclaration bool) []Location {
 	return result
 }
 
-// Only resolve positions on this fixture's pricing symbol and its references.
+// Resolve the fixture's total definitions and imported aliases.
 func (p *projectState) hasSymbolAt(uri string, position Position) bool {
-	for _, location := range p.references(true) {
-		if location.URI == uri && position.Line == location.Range.Start.Line && position.Character >= location.Range.Start.Character && position.Character < location.Range.End.Character {
+	for _, location := range p.analyze().Symbols[relativeFile(p.Root, uri)] {
+		if position.Line == location.Start.Line && position.Character >= location.Start.Character && position.Character < location.End.Character {
 			return true
 		}
 	}
 	return false
 }
 
-func (p *projectState) definition() any {
+func (p *projectState) definition(uri string) any {
 	analysis := p.analyze()
-	target := analysis.CheckoutModule + ".py"
+	target := analysis.Bindings[relativeFile(p.Root, uri)] + ".py"
 	if location, ok := analysis.Definitions[target]; ok {
 		return Location{URI: URI(filepath.Join(p.Root, target)), Range: location}
 	}

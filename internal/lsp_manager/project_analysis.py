@@ -56,26 +56,30 @@ for file, tree in trees.items():
                                  "end": {"line": name.start[0] - 1, "character": column + len(name.string)}}
             break
 
+bindings = {"pricing.py": "pricing", "discounts.py": "discounts",
+            "checkout.py": imported_module("checkout.py", "invoice_total"),
+            "reports.py": imported_module("reports.py", "total")}
+symbols = {}
 references = []
-for file in ("pricing.py", "checkout.py", "reports.py"):
+for file in ("pricing.py", "discounts.py", "checkout.py", "reports.py"):
     tree = trees.get(file)
     if tree is None:
         continue
     local = "invoice_total" if file == "checkout.py" else "total"
-    if file != "pricing.py" and imported_module(file, local) != "pricing":
-        continue
     ranges = []
-    if file == "pricing.py" and file in definitions:
+    if file in definitions:
         ranges.append(definitions[file])
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "pricing" and node.level == 0:
+        if isinstance(node, ast.ImportFrom) and node.module in ("pricing", "discounts") and node.level == 0:
             for alias in node.names:
                 if alias.name == "total":
                     ranges.append(name_range(file, alias, "total"))
         elif isinstance(node, ast.Name) and node.id == local and isinstance(node.ctx, ast.Load):
             ranges.append(node_range(file, node))
     ranges.sort(key=lambda value: (value["start"]["line"], value["start"]["character"]))
-    references.extend({"file": file, "range": value} for value in ranges)
+    symbols[file] = ranges
+    if bindings.get(file) == "pricing":
+        references.extend({"file": file, "range": value} for value in ranges)
 
 price_api = False
 for node in trees.get("pricing.py", ast.Module(body=[], type_ignores=[])).body:
@@ -117,5 +121,5 @@ if price_api:
                                    "message": "Operator + not supported for types Price and Price"})
         diagnostics[file] = issues
 
-json.dump({"definitions": definitions, "checkoutModule": imported_module("checkout.py", "invoice_total"),
+json.dump({"definitions": definitions, "bindings": bindings, "symbols": symbols,
            "references": references, "diagnostics": diagnostics}, sys.stdout)

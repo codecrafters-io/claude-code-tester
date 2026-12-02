@@ -129,7 +129,7 @@ func TestDefinitionIgnoresCommentedImports(t *testing.T) {
 	}
 	state := projectState{Root: root, Documents: map[string]Document{}}
 	// Act
-	target := state.definition().(Location)
+	target := state.definition(URI(filepath.Join(state.Root, "checkout.py"))).(Location)
 	// Assert
 	require.Equal(t, "pricing.py", relativeFile(root, target.URI))
 }

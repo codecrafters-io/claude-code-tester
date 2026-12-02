@@ -202,7 +202,7 @@ func Serve(config Config, input io.Reader, output io.Writer) (err error) {
 				switch message.Method {
 				case "textDocument/definition":
 					if state.hasSymbolAt(uri, params.Position) {
-						result = state.definition()
+						result = state.definition(uri)
 					}
 				case "textDocument/references":
 					if config.EmptyReferences || !state.hasSymbolAt(uri, params.Position) {

@@ -64,7 +64,20 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 				if mutation == "disabled" {
 					source = strings.Replace(source, "batch = self.transport.notifications(self.cursor, 0)", "return \"\"\n        batch = self.transport.notifications(self.cursor, 0)", 1)
 				} else if mutation == "omit-migration-diagnostics" {
-					source = "import time\n" + strings.Replace(source, "        diagnostics = server.new_diagnostics()", "        time.sleep(0.06)\n        diagnostics = server.new_diagnostics()\n        if \"Diagnostic delivery check\" not in diagnostics:\n            diagnostics = \"\"", 1)
+					// Consume a real error report before discarding it, independent
+					// of how quickly the fixture's asynchronous analysis finishes.
+					replacement := `        if "-> Price:" in Path("pricing.py").read_text() and '["cents"]' not in Path("checkout.py").read_text():
+            for _ in range(5):
+                batch = server.transport.notifications(server.cursor, 1000)
+                server.cursor = batch["cursor"]
+                if any(d.get("message") == "Type Price is not assignable to return type int" for n in batch["notifications"] if n["method"] == "textDocument/publishDiagnostics" for d in n["params"]["diagnostics"]):
+                    break
+            else:
+                raise RuntimeError("Fixture never delivered the expected migration diagnostic")
+        diagnostics = server.new_diagnostics()
+        if "Diagnostic delivery check" not in diagnostics:
+            diagnostics = ""`
+					source = strings.Replace(source, "        diagnostics = server.new_diagnostics()", replacement, 1)
 				} else if mutation == "unsaved-update" {
 					source = strings.Replace(source, "        path.write_text(content, encoding=\"utf-8\")", "        pass  # Deliberately do not save the successful Write", 1)
 				} else {

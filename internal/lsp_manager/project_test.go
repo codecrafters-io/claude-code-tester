@@ -59,7 +59,7 @@ func TestDefinitionUsesSynchronizedImport(t *testing.T) {
 	uri := URI(filepath.Join(state.Root, "checkout.py"))
 	state.Documents[uri] = Document{URI: uri, Version: 2, Text: strings.Replace(state.text("checkout.py"), "from pricing", "from discounts", 1)}
 	// Act
-	location := state.definition()
+	location := state.definition(URI(filepath.Join(state.Root, "checkout.py")))
 	// Assert
 	require.Equal(t, Location{URI: URI(filepath.Join(state.Root, "discounts.py")), Range: Range{Start: Position{Line: 0, Character: 4}, End: Position{Line: 0, Character: 9}}}, location)
 }

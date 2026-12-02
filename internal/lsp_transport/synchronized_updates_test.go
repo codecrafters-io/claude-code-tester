@@ -61,3 +61,23 @@ func TestTransportAcceptsQueuedSynchronizedWrites(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.Empty(t, lsp_manager.ServerFailure(config.Log))
 }
+
+// Definition lookup continues to resolve the alias while it is imported from discounts.
+func TestTransportResolvesAliasAfterImportChange(t *testing.T) {
+	// Arrange
+	path, config := configuration(t, "")
+	transport, err := lsp_transport.Start(path)
+	require.NoError(t, err)
+	t.Cleanup(transport.Close)
+	uri := lsp_manager.URI(filepath.Join(config.Root, "checkout.py"))
+	text := lsp_manager.Project(false)["checkout.py"]
+	call(t, transport.URL, "notify", map[string]any{"method": "textDocument/didOpen", "params": map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "python", "version": 1, "text": text}}})
+	opened(t, transport.URL, uri)
+	changed := strings.Replace(text, "from pricing", "from discounts", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(config.Root, "checkout.py"), []byte(changed), 0644))
+	call(t, transport.URL, "notify", map[string]any{"method": "textDocument/didChange", "params": map[string]any{"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{map[string]any{"text": changed}}}})
+	// Act
+	result := call(t, transport.URL, "request", map[string]any{"method": "textDocument/definition", "params": map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]int{"line": 4, "character": 11}}})
+	// Assert
+	require.Contains(t, string(result), "discounts.py")
+}

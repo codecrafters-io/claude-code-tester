@@ -15,9 +15,10 @@ import (
 var projectAnalysisScript string
 
 type projectAnalysis struct {
-	Definitions    map[string]Range `json:"definitions"`
-	CheckoutModule string           `json:"checkoutModule"`
-	References     []struct {
+	Definitions map[string]Range   `json:"definitions"`
+	Bindings    map[string]string  `json:"bindings"`
+	Symbols     map[string][]Range `json:"symbols"`
+	References  []struct {
 		File  string `json:"file"`
 		Range Range  `json:"range"`
 	} `json:"references"`
