@@ -145,6 +145,9 @@ func checkRecording(t *testing.T, c Case, root string, tools []call) (Config, []
 	body, err := json.Marshal(map[string]any{"messages": messages})
 	require.NoError(t, err)
 	config.ModelRequestTimes = []int64{time.Now().UnixNano()}
+	events, err := Events(config.Log)
+	require.NoError(t, err)
+	config.NotificationBatches = deliveredReports(events)
 	return config, []string{string(body)}
 }
 

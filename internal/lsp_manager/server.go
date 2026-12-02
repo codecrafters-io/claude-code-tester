@@ -22,9 +22,11 @@ type Config struct {
 	StaleDiagnostics       bool   `json:"staleDiagnostics,omitempty"`
 	MissingDiagnostics     bool   `json:"missingDiagnostics,omitempty"`
 	UnversionedDiagnostics bool   `json:"unversionedDiagnostics,omitempty"`
+	DiagnosticProbe        string `json:"diagnosticProbe,omitempty"`
 
-	ModelRequestTimes []int64 `json:"-"`
-	DocumentUpdates   []Event `json:"-"`
+	ModelRequestTimes   []int64             `json:"-"`
+	DocumentUpdates     []Event             `json:"-"`
+	NotificationBatches []NotificationBatch `json:"-"`
 }
 
 type Event struct {
@@ -243,7 +245,11 @@ func Serve(config Config, input io.Reader, output io.Writer) (err error) {
 					// Separate batches expose clients that accept the first stale or unrelated report.
 					time.Sleep(25 * time.Millisecond)
 				}
-				publication := map[string]any{"uri": uri, "diagnostics": state.diagnostics(document)}
+				diagnostics := state.diagnostics(document)
+				if config.DiagnosticProbe != "" && relative == "checkout.py" {
+					diagnostics = []map[string]any{{"message": config.DiagnosticProbe, "severity": 2, "range": Range{Start: Position{Line: 4, Character: 11}, End: Position{Line: 4, Character: 32}}}}
+				}
+				publication := map[string]any{"uri": uri, "diagnostics": diagnostics}
 				if !config.UnversionedDiagnostics && clientVersionSupport {
 					publication["version"] = document.Version
 				}

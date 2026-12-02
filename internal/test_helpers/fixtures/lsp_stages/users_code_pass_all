@@ -103,4 +103,15 @@
 [tester::#QL9] Diagnostic feedback matched current document versions before model requests
 [tester::#QL9] Project tests passed through Bash: checkout 500 cents, reporting 600 cents
 [tester::#QL9] Case stale-and-unversioned-diagnostics-with-shifted-definition passed protocol, tool-result and file checks
+[tester::#QL9] Case: diagnostic-delivery
+[tester::#QL9] Wrote checkout.py: "from pricing import total as invoice_total\n\n\ndef checkout_total() -> int:\n    return invoice_total(250, 2)\n"
+[tester::#QL9] Wrote discounts.py: "def total(price: int, quantity: int) -> int:\n    return price * quantity - 50\n"
+[tester::#QL9] Wrote preview.py: "# The word total in this comment should stay as it is.\ndef total(label: str) -> str:\n    return \"Preview total: \" + label\n"
+[tester::#QL9] Wrote pricing.py: "def total(price: int, quantity: int) -> int:\n    return price * quantity\n"
+[tester::#QL9] Wrote reports.py: "from pricing import total\n\n\ndef report_total() -> int:\n    return total(250, 2) + total(100, 1)\n"
+[tester::#QL9] Wrote .lsp.json: {"python":{"args":["--lsp-fixture","/var/folders/d8/1stg8y356s58xyn273zcyjq40000gn/T/codecrafters-lsp-control-1628904118/server.json"],"command":"/var/folders/d8/1stg8y356s58xyn273zcyjq40000gn/T/TestLSPStagesOffline2536165845/001/lsp-tester","extensionToLanguage":{".py":"python"}}}
+[tester::#QL9] $ ./your_program.sh -p 'Use LSP goToDefinition on checkout.py at line 5, character 12, then summarize the navigation result and any diagnostic feedback. Do not edit files or run other tools.'
+[your_program] Done.
+[tester::#QL9] Delivered the server-only diagnostic to the model with its file and position
+[tester::#QL9] Case diagnostic-delivery passed protocol, tool-result and file checks
 [tester::#QL9] Test passed.

@@ -2,7 +2,9 @@ package lsp_manager
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -53,6 +55,7 @@ func TestDiagnosticsMustReachTheModel(t *testing.T) {
 			config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3}}
 			events := publishedLog(t, config.Root, variant.version, "Price cannot be returned as int")
 			// Act
+			config.NotificationBatches = deliveredReports(events)
 			err := checkDiagnosticsReachedModel(config, events, conversation(variant.text))
 			// Assert
 			if variant.valid {
@@ -71,6 +74,7 @@ func TestDiagnosticsRejectStaleReports(t *testing.T) {
 	one := 1
 	events := publishedLog(t, config.Root, &one, "Stale diagnostic must be ignored")
 	// Act
+	config.NotificationBatches = deliveredReports(events)
 	err := checkDiagnosticsReachedModel(config, events, conversation("checkout.py [Line 5:12] Stale diagnostic must be ignored"))
 	// Assert
 	require.ErrorContains(t, err, "a stale diagnostic reached the model")
@@ -118,6 +122,7 @@ func TestDiagnosticsAllowSupersededReportsBeforeModelRequest(t *testing.T) {
 			}
 
 			// Act
+			config.NotificationBatches = deliveredReports(events)
 			err := checkDiagnosticsReachedModel(config, events, conversation("Wrote checkout.py"))
 
 			// Assert
@@ -136,6 +141,7 @@ func TestDiagnosticsRequireErrorsCurrentAtEarlierModelRequests(t *testing.T) {
 	requests := append(conversation("Wrote pricing.py"), conversation("Wrote checkout.py")...)
 
 	// Act
+	config.NotificationBatches = deliveredReports(events)
 	err := checkDiagnosticsReachedModel(config, events, requests)
 
 	// Assert
@@ -150,6 +156,7 @@ func TestDiagnosticsAllowReportsAfterFinalModelRequest(t *testing.T) {
 	events := publishedLog(t, config.Root, &two, "Late error")
 
 	// Act
+	config.NotificationBatches = deliveredReports(events)
 	err := checkDiagnosticsReachedModel(config, events, conversation("Wrote pricing.py"))
 
 	// Assert
@@ -169,6 +176,7 @@ func TestDiagnosticsPreservePreviouslyCurrentFeedbackInHistory(t *testing.T) {
 	requests := append(conversation("checkout.py [Line 5:12] Current error"), conversation("checkout.py [Line 5:12] Current error\nWrote checkout.py")...)
 
 	// Act
+	config.NotificationBatches = deliveredReports(events)
 	err := checkDiagnosticsReachedModel(config, events, requests)
 
 	// Assert
@@ -184,6 +192,7 @@ func TestDiagnosticsRejectDelayedStaleFeedback(t *testing.T) {
 	requests := append(conversation("Wrote checkout.py"), conversation("checkout.py [Line 5:12] Stale error")...)
 
 	// Act
+	config.NotificationBatches = deliveredReports(events)
 	err := checkDiagnosticsReachedModel(config, events, requests)
 
 	// Assert
@@ -203,8 +212,127 @@ func TestDiagnosticsUseClientVersionsWhileServerIsBehind(t *testing.T) {
 	events = append(events, documentChange(t, config.Root, 3, 6))
 
 	// Act
+	config.NotificationBatches = deliveredReports(events)
 	err := checkDiagnosticsReachedModel(config, events, conversation("Wrote checkout.py"))
 
 	// Assert
 	require.NoError(t, err)
+}
+
+func deliveredReports(events []Event) []NotificationBatch {
+	var batches []NotificationBatch
+	for _, event := range events {
+		if event.Direction == "sent" && event.Message.Method == "textDocument/publishDiagnostics" {
+			batches = append(batches, NotificationBatch{Time: event.Time, Notifications: []Message{event.Message}})
+		}
+	}
+	return batches
+}
+
+// A report published between the last poll and model request waits for the next poll.
+func TestDiagnosticsWaitForNotificationDelivery(t *testing.T) {
+	// Arrange
+	config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3, 6}}
+	two := 2
+	events := publishedLog(t, config.Root, &two, "Late analysis")
+	config.NotificationBatches = []NotificationBatch{{Time: 4, Cursor: 1, Notifications: []Message{events[1].Message}}}
+	requests := append(conversation("Wrote pricing.py"), conversation("checkout.py [Line 5:12] Late analysis")...)
+	// Act
+	err := checkDiagnosticsReachedModel(config, events, requests)
+	// Assert
+	require.NoError(t, err)
+}
+
+// Unrelated navigation cannot supply the location of a malformed diagnostic.
+func TestDiagnosticsKeepMetadataTogether(t *testing.T) {
+	for _, text := range []string{
+		"Defined in checkout.py:5:12\npricing.py [Line 99:99] Missing cents extraction",
+		"checkout.py:\npricing.py [Line 5:12] Missing cents extraction",
+		"checkout.py [Line 15:120] Missing cents extraction",
+		"checkout.py [Line 5:120] Missing cents extraction",
+		"checkout.py:99:99 Missing cents extraction; pricing.py:5:12 Other issue",
+		"checkout.py:99:99 Other issue; pricing.py:5:12 Missing cents extraction",
+	} {
+		t.Run(text, func(t *testing.T) {
+			// Arrange
+			config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3}}
+			events := publishedLog(t, config.Root, nil, "Missing cents extraction")
+			config.NotificationBatches = deliveredReports(events)
+			// Act
+			err := checkDiagnosticsReachedModel(config, events, conversation(text))
+			// Assert
+			require.ErrorContains(t, err, "the model never saw the server's diagnostic")
+		})
+	}
+}
+
+// Repeating an unchanged issue in fresh feedback fails while retaining history passes.
+func TestDiagnosticsRejectRepeatedFeedback(t *testing.T) {
+	for _, repeat := range []bool{false, true} {
+		t.Run(fmt.Sprint(repeat), func(t *testing.T) {
+			// Arrange
+			config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3, 4}}
+			events := publishedLog(t, config.Root, nil, "Unchanged issue")
+			config.NotificationBatches = deliveredReports(events)
+			text := "checkout.py [Line 5:12] Unchanged issue"
+			next := text
+			if repeat {
+				next += "\n" + text
+			}
+			requests := append(conversation(text), conversation(next)...)
+			// Act
+			err := checkDiagnosticsReachedModel(config, events, requests)
+			// Assert
+			if repeat {
+				require.ErrorContains(t, err, "unchanged diagnostic was appended again")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// Copying an unchanged issue to a different tool result also counts as repetition.
+func TestDiagnosticsRejectRepeatedFeedbackUnderNewToolID(t *testing.T) {
+	// Arrange
+	config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3, 4}}
+	events := publishedLog(t, config.Root, nil, "Unchanged issue")
+	config.NotificationBatches = deliveredReports(events)
+	text := "checkout.py [Line 5:12] Unchanged issue"
+	first := conversation(text)[0]
+	second := strings.ReplaceAll(first, `"write"`, `"next-write"`)
+	// Act
+	err := checkDiagnosticsReachedModel(config, events, []string{first, second})
+	// Assert
+	require.ErrorContains(t, err, "unchanged diagnostic was appended again")
+}
+
+// A cleared issue can become new again, but old history alone cannot report its recurrence.
+func TestDiagnosticsRequireFreshFeedbackAfterClearing(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		t.Run(fmt.Sprint(fresh), func(t *testing.T) {
+			// Arrange
+			config := Config{Root: t.TempDir(), ModelRequestTimes: []int64{3, 5, 7}}
+			events := publishedLog(t, config.Root, nil, "Recurring issue")
+			again := events[1]
+			again.Time = 6
+			events = append(events, cleanReport(t, config.Root, 2, 4), again)
+			config.NotificationBatches = deliveredReports(events)
+			text := "checkout.py [Line 5:12] Recurring issue"
+			last := text
+			if fresh {
+				last += "\n" + text
+			}
+			requests := append(conversation(text), conversation(text)...)
+			requests = append(requests, conversation(last)...)
+			// Act
+			err := checkDiagnosticsReachedModel(config, events, requests)
+			// Assert
+			if fresh {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "the model never saw")
+			}
+		})
+	}
 }

@@ -2,6 +2,7 @@ package internal
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -70,6 +71,13 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 		}
 		defer os.RemoveAll(controlDir)
 		config := testCase.Config
+		if config.DiagnosticProbe != "" {
+			marker := make([]byte, 16)
+			if _, err := rand.Read(marker); err != nil {
+				return err
+			}
+			config.DiagnosticProbe = fmt.Sprintf("Diagnostic delivery check %x", marker)
+		}
 		config.Stage = slug
 		config.Root = project
 		config.Log = filepath.Join(controlDir, "events.jsonl")
@@ -108,6 +116,7 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 		var configurationBeforeModel atomic.Bool
 		var updatesMutex sync.Mutex
 		var documentUpdates []lsp_manager.Event
+		var notificationBatches []lsp_manager.NotificationBatch
 		transport, err := lsp_transport.Start(filepath.Join(project, ".lsp.json"))
 		if err != nil {
 			return err
@@ -121,6 +130,28 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 				return err
 			}
 			proxy := httputil.NewSingleHostReverseProxy(target)
+			if slug == "ql9" {
+				proxy.ModifyResponse = func(response *http.Response) error {
+					if response.Request.URL.Path != "/notifications" || response.StatusCode != http.StatusOK {
+						return nil
+					}
+					body, err := io.ReadAll(response.Body)
+					response.Body.Close()
+					if err != nil {
+						return err
+					}
+					response.Body = io.NopCloser(bytes.NewReader(body))
+					var batch lsp_manager.NotificationBatch
+					if err := json.Unmarshal(body, &batch); err != nil {
+						return err
+					}
+					batch.Time = time.Now().UnixNano()
+					updatesMutex.Lock()
+					notificationBatches = append(notificationBatches, batch)
+					updatesMutex.Unlock()
+					return nil
+				}
+			}
 			setupProxy = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPost && r.URL.Path == "/configuration" && len(recorder.ModelRequestBodies()) == 0 {
 					configurationBeforeModel.Store(true)
@@ -171,14 +202,18 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 		config.ModelRequestTimes = recorder.ModelRequestTimes()
 		updatesMutex.Lock()
 		config.DocumentUpdates = append([]lsp_manager.Event(nil), documentUpdates...)
+		config.NotificationBatches = append([]lsp_manager.NotificationBatch(nil), notificationBatches...)
 		updatesMutex.Unlock()
 		if err := lsp_manager.Check(testCase, slug, config, recorder.ModelRequestBodies()); err != nil {
 			return fmt.Errorf("%s: %w", testCase.Name, err)
 		}
-		if slug == "ql9" {
+		if slug == "ql9" && config.DiagnosticProbe == "" {
 			stageHarness.Logger.Successf("Migrated pricing.total and its callers; unrelated preview.total is unchanged")
 			stageHarness.Logger.Successf("Diagnostic feedback matched current document versions before model requests")
 			stageHarness.Logger.Successf("Project tests passed through Bash: checkout 500 cents, reporting 600 cents")
+		}
+		if config.DiagnosticProbe != "" {
+			stageHarness.Logger.Successf("Delivered the server-only diagnostic to the model with its file and position")
 		}
 		if slug == "iy3" {
 			stageHarness.Logger.Successf("Advertised LSP and returned a matching tool response")

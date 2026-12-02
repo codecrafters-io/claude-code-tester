@@ -20,8 +20,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A batch that repairs all callers before the next model request must pass both QL9 cases.
+// A batch that repairs all callers before the next model request must pass QL9.
 func TestLSPMigrationHandlesBatchedEdits(t *testing.T) {
+	// Arrange / Act
+	err := runLSPMigration(t, "", false)
+	// Assert
+	require.NoError(t, err)
+}
+
+// A client that never collects diagnostics must fail even when every migration edit is correct.
+func TestLSPRejectsMissingDiagnosticCollection(t *testing.T) {
+	// Arrange / Act
+	err := runLSPMigration(t, "disabled", false)
+	// Assert
+	require.ErrorContains(t, err, "server-only diagnostic never reached a model request")
+}
+
+// Server analysis between a completed poll and the next model request does not cause a failure.
+func TestLSPAllowsAnalysisAfterPolling(t *testing.T) {
+	// Arrange / Act
+	err := runLSPMigration(t, "delayed-request", true)
+	// Assert
+	require.NoError(t, err)
+}
+
+func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
+	t.Helper()
 	// Arrange
 	t.Setenv("CODECRAFTERS_LSP_FIXTURE_BINARY", lspFixtureBinary(t))
 	t.Setenv("CODECRAFTERS_SECRET_OPENROUTER_API_KEY", "test-upstream-key")
@@ -29,6 +53,25 @@ func TestLSPMigrationHandlesBatchedEdits(t *testing.T) {
 	random.Init()
 	program, err := filepath.Abs("test_helpers/scenarios/lsp_stages/users_code_pass_all/your_program.sh")
 	require.NoError(t, err)
+	if mutation != "" {
+		directory := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(directory, "app"), 0755))
+		for _, file := range []string{"your_program.sh", "app/main.py", "app/lsp_client.py"} {
+			data, err := os.ReadFile(filepath.Join(filepath.Dir(program), file))
+			require.NoError(t, err)
+			if file == "app/main.py" {
+				source := string(data)
+				if mutation == "disabled" {
+					source = strings.Replace(source, "batch = self.transport.notifications(self.cursor, 0)", "return \"\"\n        batch = self.transport.notifications(self.cursor, 0)", 1)
+				} else {
+					source = "import time\n" + strings.Replace(source, "        request = urllib.request.Request(", "        time.sleep(0.06)\n        request = urllib.request.Request(", 1)
+				}
+				data = []byte(source)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(directory, file), data, 0755))
+		}
+		program = filepath.Join(directory, "your_program.sh")
+	}
 	harness := &test_case_harness.TestCaseHarness{Logger: logger.GetQuietLogger(""), Executable: executable.NewExecutable(program)}
 	defer harness.RunTeardownFuncs()
 	originalTransport := http.DefaultTransport
@@ -47,6 +90,12 @@ func TestLSPMigrationHandlesBatchedEdits(t *testing.T) {
 		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
 			return nil, err
 		}
+		probe := false
+		for _, message := range payload.Messages {
+			if message.Role == "user" && strings.Contains(message.Content, "Do not edit files or run other tools.") {
+				probe = true
+			}
+		}
 		var results []string
 		for _, message := range payload.Messages {
 			if message.Role == "tool" {
@@ -62,32 +111,39 @@ func TestLSPMigrationHandlesBatchedEdits(t *testing.T) {
 		if len(results) >= 5 && strings.HasPrefix(results[2], "# Pricing API") {
 			price = "# Pricing API\n" + price
 		}
-		switch len(results) {
-		case 0:
-			addCall("LSP", map[string]any{"operation": "goToDefinition", "filePath": "checkout.py", "line": 5, "character": 12})
-		case 1:
-			var line, character int
-			if _, err := fmt.Sscanf(results[0], "Defined in pricing.py:%d:%d", &line, &character); err != nil {
-				return nil, err
+		if !probe || len(results) == 0 {
+			switch len(results) {
+			case 0:
+				addCall("LSP", map[string]any{"operation": "goToDefinition", "filePath": "checkout.py", "line": 5, "character": 12})
+			case 1:
+				var line, character int
+				if _, err := fmt.Sscanf(results[0], "Defined in pricing.py:%d:%d", &line, &character); err != nil {
+					return nil, err
+				}
+				addCall("LSP", map[string]any{"operation": "findReferences", "filePath": "pricing.py", "line": line, "character": character})
+				for _, file := range []string{"pricing.py", "checkout.py", "reports.py"} {
+					addCall("Read", map[string]string{"file_path": file})
+				}
+			case 5, 6:
+				if len(results) == 5 {
+					batches.Add(1)
+				}
+				checkout := strings.ReplaceAll(results[3], "invoice_total(250, 2)", `invoice_total(250, 2)["cents"]`)
+				reports := strings.ReplaceAll(strings.ReplaceAll(results[4], "total(250, 2)", `total(250, 2)["cents"]`), "total(100, 1)", `total(100, 1)["cents"]`)
+				for _, file := range []struct{ name, text string }{{"pricing.py", price}, {"checkout.py", checkout}, {"reports.py", reports}} {
+					if splitEdits && (len(results) == 5 && file.name != "pricing.py" || len(results) == 6 && file.name == "pricing.py") {
+						continue
+					}
+					addCall("Write", map[string]string{"file_path": file.name, "content": file.text})
+				}
+			case 8:
+				line := strings.Count(price[:strings.Index(price, "def total")], "\n") + 1
+				addCall("LSP", map[string]any{"operation": "findReferences", "filePath": "pricing.py", "line": line, "character": 5})
+				addCall("Bash", map[string]string{"command": "python3 -m unittest -v test_invoice.py"})
+			case 10:
+			default:
+				return nil, fmt.Errorf("unexpected tool result count: %d", len(results))
 			}
-			addCall("LSP", map[string]any{"operation": "findReferences", "filePath": "pricing.py", "line": line, "character": character})
-			for _, file := range []string{"pricing.py", "checkout.py", "reports.py"} {
-				addCall("Read", map[string]string{"file_path": file})
-			}
-		case 5:
-			batches.Add(1)
-			checkout := strings.ReplaceAll(results[3], "invoice_total(250, 2)", `invoice_total(250, 2)["cents"]`)
-			reports := strings.ReplaceAll(strings.ReplaceAll(results[4], "total(250, 2)", `total(250, 2)["cents"]`), "total(100, 1)", `total(100, 1)["cents"]`)
-			for _, file := range []struct{ name, text string }{{"pricing.py", price}, {"checkout.py", checkout}, {"reports.py", reports}} {
-				addCall("Write", map[string]string{"file_path": file.name, "content": file.text})
-			}
-		case 8:
-			line := strings.Count(price[:strings.Index(price, "def total")], "\n") + 1
-			addCall("LSP", map[string]any{"operation": "findReferences", "filePath": "pricing.py", "line": line, "character": 5})
-			addCall("Bash", map[string]string{"command": "python3 -m unittest -v test_invoice.py"})
-		case 10:
-		default:
-			return nil, fmt.Errorf("unexpected tool result count: %d", len(results))
 		}
 		message := map[string]any{"role": "assistant", "content": "Done."}
 		if len(calls) > 0 {
@@ -105,8 +161,8 @@ func TestLSPMigrationHandlesBatchedEdits(t *testing.T) {
 	err = testLSP(harness, "ql9")
 
 	// Assert
-	require.NoError(t, err)
 	require.EqualValues(t, 2, batches.Load())
+	return err
 }
 
 // Reference-agent feedback and document opening obey the client contract.

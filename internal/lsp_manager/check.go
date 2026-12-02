@@ -461,6 +461,23 @@ func Check(c Case, slug string, config Config, requests []string) error {
 			return fmt.Errorf("missing %s on %s %s%s in the model conversation; the model's LSP calls were: %s%s", expected.Operation, expected.File, position, phase, made, hint)
 		}
 	}
+	if slug == "ql9" && config.DiagnosticProbe != "" {
+		if firstWrite != len(allCalls) {
+			return fmt.Errorf("leave files unchanged during the diagnostic delivery check")
+		}
+		if err := checkDiagnosticsReachedModel(config, events, requests); err != nil {
+			return err
+		}
+		for _, body := range requests {
+			for _, content := range diagnosticToolResults(body) {
+				issue := diagnosticIssue{File: "checkout.py", Position: Position{Line: 4, Character: 11}, Message: config.DiagnosticProbe}
+				if diagnosticOccurrences(content, issue) > 0 {
+					return nil
+				}
+			}
+		}
+		return fmt.Errorf("the server-only diagnostic never reached a model request; read queued notifications and append new diagnostics to the latest tool result")
+	}
 	if slug == "ql9" {
 		// Recompute locations from disk so a cached closed file cannot pass with stale ranges.
 		current := projectState{Root: config.Root, Documents: map[string]Document{}}

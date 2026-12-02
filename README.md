@@ -58,17 +58,22 @@ make test_lsp_with_users_code
 ```
 
 `make test_lsp` runs offline protocol, checker, and reference-client unit tests.
-`make test_lsp_with_users_code` runs all 14 graded cases with the live model and
+`make test_lsp_with_users_code` runs all graded cases with the live model and
 requires CODECRAFTERS_SECRET_OPENROUTER_API_KEY. Separate transport tests cover
 fragmented startup, notifications during requests, failed initialization, and
 process cleanup.
 
 The capstone migrates pricing.total from integer cents to a Price TypedDict,
 updates checkout and reporting, repeats navigation, and runs the project tests
-through Bash. Every successful Write must return current diagnostic feedback or
-an explicit diagnostic timeout. Final files, protocol traffic, and matching tool
-results are checked. The shifted-definition case starts with an extra source
-line; the model chooses the resulting edits.
+through Bash. Diagnostic obligations come from notification batches returned to
+the client before a model request, not the server's publication timestamp. Each
+issue must carry its own file, bounded one-based position and message in tool
+feedback. Retained history is allowed; repeating unchanged issues in fresh
+feedback is rejected. A separate live navigation case publishes an unpredictable
+server-only diagnostic, so an agent cannot pass by skipping diagnostic collection
+when the migration happens to need no repairs. Final files, protocol traffic and
+matching tool results are also checked. The shifted-definition case starts with
+an extra source line; the model chooses the resulting edits.
 
 Navigation operations are goToDefinition and findReferences, with filePath and
 one-based UTF-16 coordinates. Protocol positions are zero-based. Configuration

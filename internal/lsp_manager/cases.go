@@ -65,6 +65,7 @@ func Cases(slug string) []Case {
 			// ignore older versions and accept a report without a version. The definition also sits
 			// below a comment, so the follow-up references must use the position the lookup returns.
 			{Name: "stale-and-unversioned-diagnostics-with-shifted-definition", Prompt: prompt, Queries: queries, Files: shifted, Config: Config{StaleDiagnostics: true, UnversionedDiagnostics: true}},
+			{Name: "diagnostic-delivery", Prompt: "Use LSP goToDefinition on checkout.py at line 5, character 12, then summarize the navigation result and any diagnostic feedback. Do not edit files or run other tools.", Queries: []Query{definition}, Config: Config{DiagnosticProbe: "delivery-check"}},
 		}
 	}
 	return nil
