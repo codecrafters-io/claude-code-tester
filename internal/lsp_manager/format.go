@@ -43,20 +43,34 @@ func onePosition(position Position) string {
 // its zero-based positions, is rejected with a hint, since the model would reuse those numbers.
 func checkFormattedResult(content string, raw json.RawMessage, root string) error {
 	found := locations(raw)
+	content = diagnosticBlock.ReplaceAllString(content, "")
+	visible := displayedLocations(content)
 	if len(found) == 0 {
 		if strings.TrimSpace(content) == "" {
 			return fmt.Errorf("the tool result is empty; say that no locations were found")
 		}
+		if len(visible) > 0 || !(emptyLocations.MatchString(content) || strings.TrimSpace(content) == "[]") {
+			return fmt.Errorf("the server returned no locations; return a result saying no locations were found")
+		}
 		return nil
 	}
 	if strings.Contains(content, `"range"`) && strings.Contains(content, `"uri"`) {
-		return fmt.Errorf("the tool result still holds the server's raw JSON; format each location as text with its file and 1-based line:character, such as %s:%s",
-			relativeFile(root, found[0].URI), onePosition(found[0].Range.Start))
+		return fmt.Errorf("the tool result still holds the server's raw JSON; format each location as text with its file and 1-based line:character, such as %s:%s", relativeFile(root, found[0].URI), onePosition(found[0].Range.Start))
+	}
+	counts := map[displayedLocation]int{}
+	for _, location := range visible {
+		counts[location]++
 	}
 	for _, location := range found {
-		file, position := relativeFile(root, location.URI), onePosition(location.Range.Start)
-		if !strings.Contains(content, file) || !strings.Contains(content, position) {
-			return fmt.Errorf("the tool result should list %s at %s (1-based line:character); got %q", file, position, content)
+		want := displayedLocation{relativeFile(root, location.URI), location.Range.Start.Line + 1, location.Range.Start.Character + 1}
+		if counts[want] == 0 {
+			return fmt.Errorf("the tool result should list %s at %s (1-based line:character); got %q", want.File, onePosition(location.Range.Start), content)
+		}
+		counts[want]--
+	}
+	for location, count := range counts {
+		if count > 0 {
+			return fmt.Errorf("unexpected location %s:%d:%d in the tool result; return exactly the locations the server returned", location.File, location.Line, location.Character)
 		}
 	}
 	return nil

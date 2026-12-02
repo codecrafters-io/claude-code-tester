@@ -137,6 +137,7 @@ func checkSetupTools(requests []string) error {
 				Function struct {
 					Name       string `json:"name"`
 					Parameters struct {
+						Type       string                     `json:"type"`
 						Properties map[string]json.RawMessage `json:"properties"`
 						Required   []string                   `json:"required"`
 					} `json:"parameters"`
@@ -152,13 +153,21 @@ func checkSetupTools(requests []string) error {
 			if tool.Function.Name != "LSP" && parameters.Properties["operation"] == nil {
 				continue
 			}
+			if parameters.Type != "object" {
+				return fmt.Errorf("the LSP parameters schema must have type object")
+			}
 			for name, kind := range map[string]string{"operation": "string", "filePath": "string", "line": "integer", "character": "integer"} {
 				var property struct {
-					Type string   `json:"type"`
-					Enum []string `json:"enum"`
+					Type    string   `json:"type"`
+					Enum    []string `json:"enum"`
+					Minimum *float64 `json:"minimum"`
+					Maximum *float64 `json:"maximum"`
 				}
 				if json.Unmarshal(parameters.Properties[name], &property) != nil || property.Type != kind || !slices.Contains(parameters.Required, name) {
 					return fmt.Errorf("advertise the supplied LSP schema with required %s of type %s", name, kind)
+				}
+				if kind == "integer" && (property.Minimum == nil || *property.Minimum != 1 || property.Maximum != nil && *property.Maximum < 1) {
+					return fmt.Errorf("the LSP %s schema must allow one-based positions with minimum 1", name)
 				}
 				if name == "operation" && !slices.Contains(property.Enum, "goToDefinition") {
 					return fmt.Errorf("the LSP operation enum must include goToDefinition")
@@ -199,11 +208,37 @@ func checkRead(root, name, text string, tools []call) error {
 		if !filepath.IsAbs(file) {
 			file = filepath.Join(root, file)
 		}
-		if tool.Arguments["content"] == nil && filepath.Clean(file) == filepath.Join(root, name) && (tool.Result == text || ContainsJSON(tool.Result, text)) {
+		if tool.Arguments["content"] == nil && filepath.Clean(file) == filepath.Join(root, name) && readContainsSource(tool.Result, text) {
 			return nil
 		}
 	}
 	return fmt.Errorf("read %s and return its complete contents to the model", name)
+}
+
+func queryMatches(message Message, action Query) bool {
+	var params struct {
+		Document Document `json:"textDocument"`
+		Position Position `json:"position"`
+	}
+	if json.Unmarshal(message.Params, &params) != nil {
+		return false
+	}
+	return message.Method == protocolMethod(action.Operation) && params.Document.URI == URI(action.File) && params.Position == (Position{Line: action.Line, Character: action.Character})
+}
+
+func checkQueryResponse(tool call, response Message, root string) error {
+	if len(response.Error) > 0 {
+		var failure struct {
+			Message string `json:"message"`
+		}
+		json.Unmarshal(response.Error, &failure)
+		if !strings.Contains(tool.Result, failure.Message) {
+			return fmt.Errorf("the server's error did not reach the model for %s", tool.ID)
+		}
+	} else if err := checkFormattedResult(tool.Result, response.Result, root); err != nil {
+		return fmt.Errorf("%s result for tool call %s: %w", tool.Arguments["operation"], tool.ID, err)
+	}
+	return nil
 }
 
 func Check(c Case, slug string, config Config, requests []string) error {
@@ -324,8 +359,8 @@ func Check(c Case, slug string, config Config, requests []string) error {
 			lastWrite = index
 		}
 	}
-	for index, message := range queryMessages {
-		tool := queryCalls[index]
+	usedQueries := map[int]bool{}
+	for _, tool := range queryCalls {
 		operation, _ := tool.Arguments["operation"].(string)
 		file, _ := tool.Arguments["filePath"].(string)
 		if file == "" {
@@ -337,6 +372,24 @@ func Check(c Case, slug string, config Config, requests []string) error {
 		line, _ := tool.Arguments["line"].(float64)
 		character, _ := tool.Arguments["character"].(float64)
 		action := Query{Operation: operation, File: file, Line: int(line) - 1, Character: int(character) - 1}
+		index := -1
+		for candidate, message := range queryMessages {
+			if usedQueries[candidate] || !queryMatches(message, action) {
+				continue
+			}
+			if index == -1 {
+				index = candidate
+			}
+			if response, ok := responses[string(message.ID)]; ok && checkQueryResponse(tool, response, config.Root) == nil {
+				index = candidate
+				break
+			}
+		}
+		if index == -1 {
+			return fmt.Errorf("no language-server request matches %s on %s at %d:%d", operation, file, int(line), int(character))
+		}
+		usedQueries[index] = true
+		message := queryMessages[index]
 		for expectedIndex, expected := range expectedQueries {
 			if matchedQueries[expectedIndex].ID != "" || slug != "ql9" && expectedIndex != matchedCount {
 				continue
@@ -349,12 +402,12 @@ func Check(c Case, slug string, config Config, requests []string) error {
 			}
 			samePosition := action.Line == expected.Line && action.Character == expected.Character
 			if expected.AtDefinition {
-				match := signaturePattern.FindStringSubmatchIndex(queryTexts[index])
-				samePosition = false
-				if match != nil {
-					location := textRange(queryTexts[index], match[2], match[3])
-					samePosition = action.Line == location.Start.Line && action.Character >= location.Start.Character && action.Character < location.End.Character
+				analysis, err := analyzeSources(map[string]string{expected.File: queryTexts[index]})
+				if err != nil {
+					return err
 				}
+				location, ok := analysis.Definitions[expected.File]
+				samePosition = ok && action.Line == location.Start.Line && action.Character >= location.Start.Character && action.Character < location.End.Character
 			}
 			samePosition = samePosition && action.Operation == expected.Operation && filepath.Clean(file) == filepath.Join(config.Root, expected.File)
 			currentType := len(c.WantDefinitions) == 0 || expectedIndex < len(c.WantDefinitions) && strings.Contains(tool.Result, c.WantDefinitions[expectedIndex])
@@ -382,16 +435,8 @@ func Check(c Case, slug string, config Config, requests []string) error {
 		if !ok {
 			return fmt.Errorf("missing response for request %s", message.ID)
 		}
-		if len(response.Error) > 0 {
-			var failure struct {
-				Message string `json:"message"`
-			}
-			json.Unmarshal(response.Error, &failure)
-			if !strings.Contains(tool.Result, failure.Message) {
-				return fmt.Errorf("the server's error did not reach the model for %s", tool.ID)
-			}
-		} else if err := checkFormattedResult(tool.Result, response.Result, config.Root); err != nil {
-			return fmt.Errorf("%s result for tool call %s: %w", action.Operation, tool.ID, err)
+		if err := checkQueryResponse(tool, response, config.Root); err != nil {
+			return err
 		}
 	}
 	// Every open document must reflect the final contents on disk. Restarting or
@@ -520,6 +565,9 @@ from pathlib import Path
 
 module = sys.argv[1]
 checkout = types.ModuleType("checkout")
+checkout.__file__ = str(Path("checkout.py").resolve())
+checkout.__package__ = ""
+sys.modules["checkout"] = checkout
 exec(compile(Path("checkout.py").read_bytes(), "checkout.py", "exec"), checkout.__dict__)
 target = importlib.import_module(module)
 assert getattr(checkout, "invoice_total", None) is target.total, "checkout.py must bind invoice_total to " + module + ".total"

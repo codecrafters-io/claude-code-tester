@@ -53,7 +53,7 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 	random.Init()
 	program, err := filepath.Abs("test_helpers/scenarios/lsp_stages/users_code_pass_all/your_program.sh")
 	require.NoError(t, err)
-	if mutation != "" {
+	if mutation != "" && mutation != "rapid-writes" {
 		directory := t.TempDir()
 		require.NoError(t, os.Mkdir(filepath.Join(directory, "app"), 0755))
 		for _, file := range []string{"your_program.sh", "app/main.py", "app/lsp_client.py"} {
@@ -63,6 +63,10 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 				source := string(data)
 				if mutation == "disabled" {
 					source = strings.Replace(source, "batch = self.transport.notifications(self.cursor, 0)", "return \"\"\n        batch = self.transport.notifications(self.cursor, 0)", 1)
+				} else if mutation == "omit-migration-diagnostics" {
+					source = "import time\n" + strings.Replace(source, "        diagnostics = server.new_diagnostics()", "        time.sleep(0.06)\n        diagnostics = server.new_diagnostics()\n        if \"Diagnostic delivery check\" not in diagnostics:\n            diagnostics = \"\"", 1)
+				} else if mutation == "unsaved-update" {
+					source = strings.Replace(source, "        path.write_text(content, encoding=\"utf-8\")", "        pass  # Deliberately do not save the successful Write", 1)
 				} else {
 					source = "import time\n" + strings.Replace(source, "        request = urllib.request.Request(", "        time.sleep(0.06)\n        request = urllib.request.Request(", 1)
 				}
@@ -134,13 +138,16 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 					if splitEdits && (len(results) == 5 && file.name != "pricing.py" || len(results) == 6 && file.name == "pricing.py") {
 						continue
 					}
+					if mutation == "rapid-writes" && file.name == "pricing.py" {
+						addCall("Write", map[string]string{"file_path": file.name, "content": file.text + "\n# Intermediate save\n"})
+					}
 					addCall("Write", map[string]string{"file_path": file.name, "content": file.text})
 				}
-			case 8:
+			case 8, 9:
 				line := strings.Count(price[:strings.Index(price, "def total")], "\n") + 1
 				addCall("LSP", map[string]any{"operation": "findReferences", "filePath": "pricing.py", "line": line, "character": 5})
 				addCall("Bash", map[string]string{"command": "python3 -m unittest -v test_invoice.py"})
-			case 10:
+			case 10, 11:
 			default:
 				return nil, fmt.Errorf("unexpected tool result count: %d", len(results))
 			}
@@ -161,7 +168,9 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 	err = testLSP(harness, "ql9")
 
 	// Assert
-	require.EqualValues(t, 2, batches.Load())
+	if mutation != "omit-migration-diagnostics" && mutation != "unsaved-update" {
+		require.EqualValues(t, 2, batches.Load())
+	}
 	return err
 }
 
@@ -193,4 +202,28 @@ func TestLSPRequiresModelCredentials(t *testing.T) {
 	// Assert
 	require.Error(t, err, string(output))
 	require.Contains(t, string(output), "CODECRAFTERS_SECRET_OPENROUTER_API_KEY environment variable not set")
+}
+
+// Received migration diagnostics cannot be discarded even if the separate delivery probe works.
+func TestLSPRejectsDiscardedMigrationDiagnostics(t *testing.T) {
+	// Arrange / Act
+	err := runLSPMigration(t, "omit-migration-diagnostics", true)
+	// Assert
+	require.ErrorContains(t, err, "the model never saw the server's diagnostic")
+}
+
+// Consecutive synchronized writes remain valid while the asynchronous server processes earlier text.
+func TestLSPAcceptsConsecutiveWritesBeforeAnalysis(t *testing.T) {
+	// Arrange / Act
+	err := runLSPMigration(t, "rapid-writes", false)
+	// Assert
+	require.NoError(t, err)
+}
+
+// A notification cannot claim text that a successful Write did not actually save.
+func TestLSPRejectsUnsavedDocumentUpdates(t *testing.T) {
+	// Arrange / Act
+	err := runLSPMigration(t, "unsaved-update", false)
+	// Assert
+	require.ErrorContains(t, err, "text differs from the saved contents of pricing.py")
 }

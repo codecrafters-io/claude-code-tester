@@ -3,10 +3,7 @@ package lsp_manager
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -33,17 +30,13 @@ type diagnosticIssue struct {
 	Message  string
 }
 
-var diagnosticInlineFile = regexp.MustCompile(`[[:alnum:]_./-]+\.py`)
-var diagnosticPosition = regexp.MustCompile(`(?:^|[^0-9:+-])([0-9]+):([0-9]+)(?:[^0-9:]|$)`)
-var diagnosticFileHeader = regexp.MustCompile("^\\s*(?:[-*#]+\\s*)?`?([[:alnum:]_./-]+\\.py)`?\\s*:?\\s*$")
-
 // Match a diagnostic's message to its preceding position and file, or file
 // section. Navigation elsewhere cannot supply missing diagnostic metadata.
 func diagnosticOccurrences(text string, issue diagnosticIssue) int {
 	section, count := "", 0
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.ReplaceAll(strings.ReplaceAll(line, "<new-diagnostics>", ""), "</new-diagnostics>", "")
-		if header := diagnosticFileHeader.FindStringSubmatch(line); header != nil {
+		if header := displayedHeader.FindStringSubmatch(strings.Trim(line, " \t#*`")); header != nil {
 			section = header[1]
 		}
 		remaining := line
@@ -53,18 +46,12 @@ func diagnosticOccurrences(text string, issue diagnosticIssue) int {
 				break
 			}
 			prefix := remaining[:index]
-			file := section
-			if files := diagnosticInlineFile.FindAllString(prefix, -1); len(files) > 0 {
-				file = files[len(files)-1]
+			if section != "" {
+				prefix = section + ":\n" + prefix
 			}
-			positions := diagnosticPosition.FindAllStringSubmatch(prefix, -1)
-			if file == issue.File && len(positions) > 0 {
-				position := positions[len(positions)-1]
-				lineNumber, _ := strconv.Atoi(position[1])
-				character, _ := strconv.Atoi(position[2])
-				if lineNumber == issue.Position.Line+1 && character == issue.Position.Character+1 {
-					count++
-				}
+			locations := displayedLocations(prefix)
+			if len(locations) > 0 && locations[len(locations)-1] == (displayedLocation{issue.File, issue.Position.Line + 1, issue.Position.Character + 1}) {
+				count++
 			}
 			remaining = remaining[index+len(issue.Message):]
 		}
@@ -128,12 +115,10 @@ func checkDiagnosticsReachedModel(config Config, events []Event, requests []stri
 		}
 	}
 	for _, batch := range config.NotificationBatches {
-		for _, notification := range batch.Notifications {
-			if notification.Method == "textDocument/publishDiagnostics" {
-				timeline = append(timeline, Event{Time: batch.Time, Direction: "delivered", Message: notification})
-			}
-		}
+		encoded, _ := json.Marshal(batch.Notifications)
+		timeline = append(timeline, Event{Time: batch.Time, Direction: "delivered", Message: Message{Params: encoded}})
 	}
+
 	slices.SortStableFunc(timeline, func(a, b Event) int {
 		if a.Time < b.Time {
 			return -1
@@ -150,7 +135,6 @@ func checkDiagnosticsReachedModel(config Config, events []Event, requests []stri
 	previousResults := map[string]string{}
 	eventIndex := 0
 	for requestIndex, body := range requests {
-		reported := map[string]bool{}
 		for eventIndex < len(timeline) && timeline[eventIndex].Time <= config.ModelRequestTimes[requestIndex] {
 			event := timeline[eventIndex]
 			eventIndex++
@@ -167,19 +151,39 @@ func checkDiagnosticsReachedModel(config Config, events []Event, requests []stri
 				}
 				continue
 			}
-			var report diagnosticReport
-			if err := json.Unmarshal(event.Message.Params, &report); err != nil {
+			var notifications []Message
+			if err := json.Unmarshal(event.Message.Params, &notifications); err != nil {
 				return err
 			}
-			version, known := versions[report.URI]
-			if report.Version != nil && known && *report.Version != version {
-				for _, diagnostic := range report.Diagnostics {
-					stale[diagnostic.Message] = true
+			latest := map[string]diagnosticReport{}
+			for _, notification := range notifications {
+				if notification.Method != "textDocument/publishDiagnostics" {
+					continue
 				}
-				continue
+				var report diagnosticReport
+				if err := json.Unmarshal(notification.Params, &report); err != nil {
+					return err
+				}
+				version, known := versions[report.URI]
+				if report.Version != nil && known && *report.Version != version {
+					for _, diagnostic := range report.Diagnostics {
+						stale[diagnostic.Message] = true
+					}
+					continue
+				}
+				latest[report.URI] = report
 			}
-			reports[report.URI] = report
-			reported[report.URI] = true
+			// Collapse replacements within one poll, but preserve clears observed
+			// in earlier polls even when no model request occurred between them.
+			for uri, report := range latest {
+				reports[uri] = report
+				issues := reportIssues(config.Root, report)
+				for issue := range shown {
+					if issue.File == relativeFile(config.Root, uri) && !slices.Contains(issues, issue) {
+						delete(shown, issue)
+					}
+				}
+			}
 		}
 		current := map[diagnosticIssue]bool{}
 		currentMessages := map[string]bool{}
@@ -189,14 +193,7 @@ func checkDiagnosticsReachedModel(config Config, events []Event, requests []stri
 				currentMessages[issue.Message] = true
 			}
 		}
-		for issue := range shown {
-			// A clean/current replacement clears earlier issues; merely advancing a
-			// document version does not make unchanged feedback new again.
-			uri := URI(filepath.Join(config.Root, issue.File))
-			if _, ok := reports[uri]; ok && reported[uri] && !current[issue] {
-				delete(shown, issue)
-			}
-		}
+
 		results := diagnosticToolResults(body)
 		for message := range stale {
 			if currentMessages[message] {

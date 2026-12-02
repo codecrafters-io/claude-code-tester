@@ -6,8 +6,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 )
 
 // The fixture analyzes only this documented project shape. It is not a Python server.
@@ -38,9 +36,6 @@ func Path(uri string) (string, error) {
 	return filepath.FromSlash(parsed.Path), nil
 }
 
-var signaturePattern = regexp.MustCompile(`(?m)^def ([a-zA-Z_][a-zA-Z_0-9]*)\(price: (int|str), quantity: int\) -> (int|str|Price):`)
-var wordPattern = regexp.MustCompile(`[a-zA-Z_][a-zA-Z_0-9]*`)
-
 type Document struct {
 	URI        string `json:"uri"`
 	LanguageID string `json:"languageId"`
@@ -49,9 +44,12 @@ type Document struct {
 }
 
 type projectState struct {
-	Root      string
-	Documents map[string]Document
-	Indexed   map[string]string
+	Root            string
+	Documents       map[string]Document
+	Indexed         map[string]string
+	analysisSources map[string]string
+	analysis        projectAnalysis
+	analysisError   error
 }
 
 func (p *projectState) text(name string) string {
@@ -71,38 +69,14 @@ func (p *projectState) text(name string) string {
 	return string(contents)
 }
 
-func (p *projectState) signature() []string {
-	return signaturePattern.FindStringSubmatch(p.text("pricing.py"))
-}
-
 func (p *projectState) references(includeDeclaration bool) []Location {
-	signature := p.signature()
+	analysis := p.analyze()
 	result := []Location{}
-	if len(signature) == 0 {
-		return result
-	}
-	name := signature[1]
-	for _, file := range []string{"pricing.py", "checkout.py", "reports.py"} {
-		text := p.text(file)
-		for _, match := range wordPattern.FindAllStringIndex(text, -1) {
-			word := text[match[0]:match[1]]
-			if file == "pricing.py" && (!includeDeclaration || word != name) {
-				continue
-			}
-			if file != "pricing.py" && word != name && !(file == "checkout.py" && word == "invoice_total") {
-				continue
-			}
-			lineStart := strings.LastIndex(text[:match[0]], "\n") + 1
-			line := text[lineStart:match[0]]
-			if strings.Contains(line, "#") {
-				continue
-			}
-			// The local alias declaration is not another reference.
-			if word == "invoice_total" && strings.HasPrefix(line, "from ") {
-				continue
-			}
-			result = append(result, Location{URI: URI(filepath.Join(p.Root, file)), Range: textRange(text, match[0], match[1])})
+	for _, reference := range analysis.References {
+		if reference.File == "pricing.py" && !includeDeclaration {
+			continue
 		}
+		result = append(result, Location{URI: URI(filepath.Join(p.Root, reference.File)), Range: reference.Range})
 	}
 	return result
 }
@@ -118,16 +92,12 @@ func (p *projectState) hasSymbolAt(uri string, position Position) bool {
 }
 
 func (p *projectState) definition() any {
-	target := "pricing.py"
-	if strings.Contains(p.text("checkout.py"), "from discounts import") {
-		target = "discounts.py"
+	analysis := p.analyze()
+	target := analysis.CheckoutModule + ".py"
+	if location, ok := analysis.Definitions[target]; ok {
+		return Location{URI: URI(filepath.Join(p.Root, target)), Range: location}
 	}
-	text := p.text(target)
-	match := signaturePattern.FindStringSubmatchIndex(text)
-	if len(match) == 0 {
-		return nil
-	}
-	return Location{URI: URI(filepath.Join(p.Root, target)), Range: textRange(text, match[2], match[3])}
+	return nil
 }
 
 const ArgumentTypeDiagnostic = "Type Price is not assignable to return type int"
@@ -136,28 +106,14 @@ const OperatorDiagnostic = "Operator + not supported for types Price and Price"
 
 const PriceAPI = "from typing import TypedDict\n\n\nclass Price(TypedDict):\n    cents: int\n\n\ndef total(price: int, quantity: int) -> Price:\n    return {\"cents\": price * quantity}\n"
 
-// diagnostics reports what Pyright reports once pricing.total returns a Price: a caller
-// that still treats the result as an int, whether or not that caller was the file written.
+// Diagnostics describe the documented invoice migration, using parsed syntax for locations.
 func (p *projectState) diagnostics(document Document) []map[string]any {
-	result := []map[string]any{}
-	if !strings.Contains(p.text("pricing.py"), "-> Price:") {
-		return result
+	p.Documents[document.URI] = document
+	issues := p.analyze().Diagnostics[filepath.Base(mustPath(document.URI))]
+	if issues == nil {
+		return []map[string]any{}
 	}
-	// report flags expression where it follows prefix, so only the unconverted use matches.
-	report := func(prefix, expression, message string) {
-		if at := strings.Index(document.Text, prefix+expression+"\n"); at >= 0 {
-			start := at + len(prefix)
-			result = append(result, map[string]any{"range": textRange(document.Text, start, start+len(expression)), "severity": 1, "message": message})
-		}
-	}
-	switch filepath.Base(mustPath(document.URI)) {
-	case "checkout.py":
-		report("    return ", "amount", ArgumentTypeDiagnostic)
-		report("    return ", "invoice_total(250, 2)", ArgumentTypeDiagnostic)
-	case "reports.py":
-		report("    return ", "total(250, 2) + total(100, 1)", OperatorDiagnostic)
-	}
-	return result
+	return issues
 }
 
 func mustPath(uri string) string { path, _ := Path(uri); return path }

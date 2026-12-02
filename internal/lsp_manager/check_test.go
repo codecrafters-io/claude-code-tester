@@ -230,7 +230,7 @@ func TestReadRejectsMissingSource(t *testing.T) {
 
 // Every request must advertise the complete LSP schema.
 func TestSetupRequiresCompleteSchemaInEveryRequest(t *testing.T) {
-	const valid = `{"tools":[{"function":{"name":"LSP","parameters":{"properties":{"operation":{"type":"string","enum":["goToDefinition"]},"filePath":{"type":"string"},"line":{"type":"integer"},"character":{"type":"integer"}},"required":["operation","filePath","line","character"]}}}]}`
+	const valid = `{"tools":[{"function":{"name":"LSP","parameters":{"type":"object","properties":{"operation":{"type":"string","enum":["goToDefinition"]},"filePath":{"type":"string"},"line":{"type":"integer","minimum":1},"character":{"type":"integer","minimum":1}},"required":["operation","filePath","line","character"]}}}]}`
 	for _, variant := range []struct {
 		name     string
 		requests []string

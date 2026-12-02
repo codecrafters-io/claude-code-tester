@@ -185,10 +185,6 @@ func Serve(config Config, input io.Reader, output io.Writer) (err error) {
 				if params.TextDocument.Version != 1 || params.TextDocument.LanguageID != "python" {
 					return fmt.Errorf("didOpen requires version 1 and languageId python")
 				}
-				contents, err := os.ReadFile(path)
-				if err != nil || string(contents) != params.TextDocument.Text {
-					return fmt.Errorf("didOpen text differs from %s", relative)
-				}
 				state.Documents[uri] = params.TextDocument
 			case "textDocument/didChange":
 				old, exists := state.Documents[uri]
@@ -196,10 +192,6 @@ func Serve(config Config, input io.Reader, output io.Writer) (err error) {
 					return fmt.Errorf("didChange requires an open document, a newer version, and one full-text change")
 				}
 				old.Text, old.Version = params.ContentChanges[0].Text, params.TextDocument.Version
-				contents, err := os.ReadFile(path)
-				if err != nil || string(contents) != old.Text {
-					return fmt.Errorf("didChange text differs from the successful write to %s", relative)
-				}
 				state.Documents[uri] = old
 			case "textDocument/didClose":
 				delete(state.Documents, uri)
@@ -281,6 +273,9 @@ func Serve(config Config, input io.Reader, output io.Writer) (err error) {
 					}
 				}
 			}
+		}
+		if state.analysisError != nil {
+			return state.analysisError
 		}
 		if len(message.ID) > 0 {
 			reply := map[string]any{"jsonrpc": "2.0", "id": message.ID}

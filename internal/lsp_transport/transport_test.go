@@ -66,9 +66,8 @@ func call(t *testing.T, url, action string, payload any) json.RawMessage {
 	return result
 }
 
-// opened waits until the server has handled earlier notifications. A notify call returns
-// before the server reads it, and the server checks didOpen against the file on disk, so a
-// test must not edit the file until the response to a later request has arrived.
+// opened waits until earlier notifications have been handled so navigation tests
+// can inspect a settled document version. Notification delivery itself is asynchronous.
 func opened(t *testing.T, url, uri string) {
 	t.Helper()
 	call(t, url, "request", map[string]any{"method": "textDocument/definition", "params": map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]int{"line": 0, "character": 0}}})

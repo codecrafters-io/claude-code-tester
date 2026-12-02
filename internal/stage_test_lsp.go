@@ -112,74 +112,77 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 		stageHarness.Logger.Infof("$ ./your_program.sh -p %s", shellescape.Quote(testCase.Prompt))
 		// The course owns startup and framing. The submitted agent owns document messages.
 		oldTransport, hadTransport := os.LookupEnv("CODECRAFTERS_LSP_URL")
-		var setupProxy *httptest.Server
 		var configurationBeforeModel atomic.Bool
 		var updatesMutex sync.Mutex
 		var documentUpdates []lsp_manager.Event
+		var documentError error
 		var notificationBatches []lsp_manager.NotificationBatch
 		transport, err := lsp_transport.Start(filepath.Join(project, ".lsp.json"))
 		if err != nil {
 			return err
 		}
-		connectionURL := transport.URL
-		if slug == "iy3" || slug == "ql9" {
-			// Observe the client's updates before an asynchronous server consumes them.
-			target, err := url.Parse(transport.URL)
-			if err != nil {
-				transport.Close()
-				return err
-			}
-			proxy := httputil.NewSingleHostReverseProxy(target)
-			if slug == "ql9" {
-				proxy.ModifyResponse = func(response *http.Response) error {
-					if response.Request.URL.Path != "/notifications" || response.StatusCode != http.StatusOK {
-						return nil
-					}
-					body, err := io.ReadAll(response.Body)
-					response.Body.Close()
-					if err != nil {
-						return err
-					}
-					response.Body = io.NopCloser(bytes.NewReader(body))
-					var batch lsp_manager.NotificationBatch
-					if err := json.Unmarshal(body, &batch); err != nil {
-						return err
-					}
-					batch.Time = time.Now().UnixNano()
-					updatesMutex.Lock()
-					notificationBatches = append(notificationBatches, batch)
-					updatesMutex.Unlock()
+		// Observe the client's updates before an asynchronous server consumes them.
+		target, err := url.Parse(transport.URL)
+		if err != nil {
+			transport.Close()
+			return err
+		}
+		proxy := httputil.NewSingleHostReverseProxy(target)
+		if slug == "ql9" {
+			proxy.ModifyResponse = func(response *http.Response) error {
+				if response.Request.URL.Path != target.Path+"/notifications" || response.StatusCode != http.StatusOK {
 					return nil
 				}
-			}
-			setupProxy = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodPost && r.URL.Path == "/configuration" && len(recorder.ModelRequestBodies()) == 0 {
-					configurationBeforeModel.Store(true)
+				body, err := io.ReadAll(response.Body)
+				response.Body.Close()
+				if err != nil {
+					return err
 				}
-				if slug == "ql9" && r.Method == http.MethodPost && r.URL.Path == "/notify" {
-					body, err := io.ReadAll(r.Body)
-					if err != nil {
+				response.Body = io.NopCloser(bytes.NewReader(body))
+				var batch lsp_manager.NotificationBatch
+				if err := json.Unmarshal(body, &batch); err != nil {
+					return err
+				}
+				batch.Time = time.Now().UnixNano()
+				updatesMutex.Lock()
+				notificationBatches = append(notificationBatches, batch)
+				updatesMutex.Unlock()
+				return nil
+			}
+		}
+		setupProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Path == "/configuration" && len(recorder.ModelRequestBodies()) == 0 {
+				configurationBeforeModel.Store(true)
+			}
+			if r.Method == http.MethodPost && r.URL.Path == "/notify" {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				var message lsp_manager.Message
+				if json.Unmarshal(body, &message) == nil && (message.Method == "textDocument/didOpen" || message.Method == "textDocument/didChange") {
+					if err := lsp_manager.CheckSavedDocument(project, message); err != nil {
+						updatesMutex.Lock()
+						if documentError == nil {
+							documentError = err
+						}
+						updatesMutex.Unlock()
 						http.Error(w, err.Error(), http.StatusBadRequest)
 						return
 					}
-					r.Body = io.NopCloser(bytes.NewReader(body))
-					var message lsp_manager.Message
-					if json.Unmarshal(body, &message) == nil && (message.Method == "textDocument/didOpen" || message.Method == "textDocument/didChange") {
-						updatesMutex.Lock()
-						documentUpdates = append(documentUpdates, lsp_manager.Event{Time: time.Now().UnixNano(), Direction: "client", Message: message})
-						updatesMutex.Unlock()
-					}
+					updatesMutex.Lock()
+					documentUpdates = append(documentUpdates, lsp_manager.Event{Time: time.Now().UnixNano(), Direction: "client", Message: message})
+					updatesMutex.Unlock()
 				}
-				proxy.ServeHTTP(w, r)
-			}))
-			connectionURL = setupProxy.URL
-		}
-		os.Setenv("CODECRAFTERS_LSP_URL", connectionURL)
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		os.Setenv("CODECRAFTERS_LSP_URL", setupProxy.URL)
 
 		result, runError := stageHarness.Executable.Run("-p", testCase.Prompt)
-		if setupProxy != nil {
-			setupProxy.Close()
-		}
+		setupProxy.Close()
 		transport.Close()
 		if hadTransport {
 			os.Setenv("CODECRAFTERS_LSP_URL", oldTransport)
@@ -187,6 +190,12 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 			os.Unsetenv("CODECRAFTERS_LSP_URL")
 		}
 		closeModel()
+		updatesMutex.Lock()
+		savedDocumentError := documentError
+		updatesMutex.Unlock()
+		if savedDocumentError != nil {
+			return fmt.Errorf("%s: %w", testCase.Name, savedDocumentError)
+		}
 		if runError != nil {
 			return fmt.Errorf("%s: %w", testCase.Name, runError)
 		}

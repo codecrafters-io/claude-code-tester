@@ -50,7 +50,8 @@ and edits using the submitted agent's tool descriptions, prompt guidance, and
 feedback. The tester records the conversation and checks protocol, tool results,
 and final behavior. It does not generate model responses. The controlled stdio
 LSP fixture runs from the tester binary, so grading needs model credentials but
-no Pyright installation.
+no Pyright installation. Python 3's standard `ast` and `tokenize` modules analyze
+the invoice fixture without depending on comment text or signature formatting.
 
 ```sh
 make test_lsp
@@ -66,7 +67,11 @@ process cleanup.
 The document synchronization stage checks the requested import binding and
 checkout behavior rather than requiring the model to reproduce the original
 source bytes. Formatting and final newlines may vary; the language server's
-copy must still match the saved file exactly.
+copy must still match the saved file exactly. The grader checks each document's
+text against disk when the notification reaches the client facade, before later
+writes can change it while the server is analyzing an older version. Independent
+LSP requests are matched by their parameters and corresponding results rather
+than arrival order.
 
 The capstone migrates pricing.total from integer cents to a Price TypedDict,
 updates checkout and reporting, repeats navigation, and runs the project tests
