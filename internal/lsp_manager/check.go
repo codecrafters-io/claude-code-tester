@@ -501,13 +501,43 @@ func Check(c Case, slug string, config Config, requests []string) error {
 		}
 	}
 
-	for name, want := range c.FinalFiles {
-		data, err := os.ReadFile(filepath.Join(config.Root, name))
-		if err != nil || string(data) != want {
-			return fmt.Errorf("final file %s does not match the requested edit", name)
-		}
+	if slug == "bn2" {
+		return checkCheckoutImport(config.Root, strings.TrimSuffix(c.WantDefinitions[len(c.WantDefinitions)-1], ".py"))
 	}
 
+	return nil
+}
+
+// Check the requested import and caller behavior without prescribing source bytes.
+func checkCheckoutImport(root, module string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "python3", "-B", "-c", `
+import importlib
+import sys
+import types
+from pathlib import Path
+
+module = sys.argv[1]
+checkout = types.ModuleType("checkout")
+exec(compile(Path("checkout.py").read_bytes(), "checkout.py", "exec"), checkout.__dict__)
+target = importlib.import_module(module)
+assert getattr(checkout, "invoice_total", None) is target.total, "checkout.py must bind invoice_total to " + module + ".total"
+amount = checkout.checkout_total()
+expected = 500 if module == "pricing" else 450
+assert type(amount) is int and amount == expected, "checkout_total() must return integer " + str(expected)
+
+calls = []
+def total(price, quantity):
+    calls.append((price, quantity))
+    return 937
+checkout.invoice_total = total
+assert checkout.checkout_total() == 937 and calls == [(250, 2)], "checkout_total() must call invoice_total with price 250 and quantity 2 and return its result"
+`, module)
+	command.Dir = root
+	if output, err := command.CombinedOutput(); err != nil {
+		return fmt.Errorf("checkout.py import and behavior check failed: %s: %w", output, err)
+	}
 	return nil
 }
 

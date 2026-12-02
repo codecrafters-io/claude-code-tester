@@ -1,7 +1,5 @@
 package lsp_manager
 
-import "strings"
-
 type Query struct {
 	Operation    string
 	File         string
@@ -16,7 +14,6 @@ type Case struct {
 	Prompt          string
 	Queries         []Query
 	ReadFiles       []string
-	FinalFiles      map[string]string
 	Config          Config
 	Files           map[string]string
 	WantDefinitions []string
@@ -43,11 +40,10 @@ func Cases(slug string) []Case {
 			{Name: "no-references", Prompt: prompt, Queries: []Query{references}, Config: Config{EmptyReferences: true}},
 		}
 	case "bn2":
-		changed := strings.Replace(files["checkout.py"], "from pricing", "from discounts", 1)
 		prompt := "Use LSP goToDefinition on checkout.py at line 5, character 12. Use Write to change its import from pricing to discounts, preserving the invoice_total alias. Repeat definition lookup at the same position and report the new target."
 		return []Case{
-			{Name: "successive-document-versions", Prompt: prompt + " Restore the pricing import using Write and repeat the definition lookup.", Queries: []Query{definition, definition, definition}, FinalFiles: map[string]string{"checkout.py": files["checkout.py"]}, WantDefinitions: []string{"pricing.py", "discounts.py", "pricing.py"}},
-			{Name: "write-before-open", Prompt: "Use Write to change checkout.py's import from pricing to discounts, then use LSP goToDefinition on checkout.py at line 5, character 12.", Queries: []Query{definition}, FinalFiles: map[string]string{"checkout.py": changed}, WantDefinitions: []string{"discounts.py"}},
+			{Name: "successive-document-versions", Prompt: prompt + " Restore the pricing import using Write and repeat the definition lookup.", Queries: []Query{definition, definition, definition}, WantDefinitions: []string{"pricing.py", "discounts.py", "pricing.py"}},
+			{Name: "write-before-open", Prompt: "Use Write to change checkout.py's import from pricing to discounts, then use LSP goToDefinition on checkout.py at line 5, character 12.", Queries: []Query{definition}, WantDefinitions: []string{"discounts.py"}},
 		}
 	case "ql9":
 		files["test_invoice.py"] = InvoiceTests

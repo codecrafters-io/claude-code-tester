@@ -63,6 +63,11 @@ requires CODECRAFTERS_SECRET_OPENROUTER_API_KEY. Separate transport tests cover
 fragmented startup, notifications during requests, failed initialization, and
 process cleanup.
 
+The document synchronization stage checks the requested import binding and
+checkout behavior rather than requiring the model to reproduce the original
+source bytes. Formatting and final newlines may vary; the language server's
+copy must still match the saved file exactly.
+
 The capstone migrates pricing.total from integer cents to a Price TypedDict,
 updates checkout and reporting, repeats navigation, and runs the project tests
 through Bash. Diagnostic obligations come from notification batches returned to
