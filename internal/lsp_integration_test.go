@@ -78,6 +78,10 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
         if "Diagnostic delivery check" not in diagnostics:
             diagnostics = ""`
 					source = strings.Replace(source, "        diagnostics = server.new_diagnostics()", replacement, 1)
+				} else if mutation == "inline-headings" {
+					changed := strings.Replace(source, `file + ":\n" + "\n".join(lines)`, `file + ":\t" + "\n".join(lines)`, 1)
+					require.NotEqual(t, source, changed, "reference formatter mutation must be applied")
+					source = changed
 				} else if mutation == "unsaved-update" {
 					source = strings.Replace(source, "        path.write_text(content, encoding=\"utf-8\")", "        pass  # Deliberately do not save the successful Write", 1)
 				} else {
@@ -239,4 +243,12 @@ func TestLSPRejectsUnsavedDocumentUpdates(t *testing.T) {
 	err := runLSPMigration(t, "unsaved-update", false)
 	// Assert
 	require.ErrorContains(t, err, "text differs from the saved contents of pricing.py")
+}
+
+// Compact reference sections remain valid throughout a migration with real LSP traffic.
+func TestLSPAcceptsInlineReferenceHeadings(t *testing.T) {
+	// Arrange / Act
+	err := runLSPMigration(t, "inline-headings", false)
+	// Assert
+	require.NoError(t, err)
 }

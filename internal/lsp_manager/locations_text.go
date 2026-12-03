@@ -12,12 +12,13 @@ type displayedLocation struct {
 }
 
 var displayedFile = regexp.MustCompile(`[[:alnum:]_./%-]+\.py`)
-var displayedHeader = regexp.MustCompile("^\\s*(?:[-*#]+\\s*)?`?([[:alnum:]_./%-]+\\.py)`?\\s*:?\\s*$")
+var displayedHeader = regexp.MustCompile("^\\s*(?:[-*#]+\\s*)?[`*]*([[:alnum:]_./%-]+\\.py)[`*]*\\s*(?::|$)")
 var displayedPosition = regexp.MustCompile(`(?i)([0-9]+):([0-9]+)|\bline\s+([0-9]+)\s*[,;]?\s*(?:character|column)\s+([0-9]+)\b`)
 var diagnosticBlock = regexp.MustCompile(`(?s)<new-diagnostics>.*?(?:</new-diagnostics>|$)`)
 var emptyLocations = regexp.MustCompile(`(?i)\b(?:no|zero|0)\s+(?:references?|locations?|results?|definitions?|matches)\b|\bempty\s+(?:references?|results?|list|array)\b`)
 
 // Keep each coordinate attached to its inline file or enclosing file section.
+// A section heading may also contain its first location.
 func displayedLocations(content string) []displayedLocation {
 	content = diagnosticBlock.ReplaceAllString(content, "")
 	var locations []displayedLocation
