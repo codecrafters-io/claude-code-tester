@@ -117,6 +117,9 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 				probe = true
 			}
 		}
+		if !probe && (len(payload.Messages) == 0 || payload.Messages[0].Role != "system" || !strings.Contains(payload.Messages[0].Content, "Current project context: pricing.total")) {
+			return nil, fmt.Errorf("current-definition guidance did not reach the live provider")
+		}
 		var results []string
 		for _, message := range payload.Messages {
 			if message.Role == "tool" {
@@ -131,6 +134,12 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 		price := lsp_manager.PriceAPI
 		if len(results) >= 5 && strings.HasPrefix(results[2], "# Pricing API") {
 			price = "# Pricing API\n" + price
+		}
+		if !probe && mutation != "unsaved-update" && (len(results) == 8 || len(results) == 9) {
+			definitionLine := strings.Count(price[:strings.Index(price, "def total")], "\n") + 1
+			if !strings.Contains(payload.Messages[0].Content, fmt.Sprintf("line %d, character 5", definitionLine)) {
+				return nil, fmt.Errorf("guidance did not follow the edited pricing definition")
+			}
 		}
 		if !probe || len(results) == 0 {
 			switch len(results) {

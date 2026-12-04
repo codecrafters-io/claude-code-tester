@@ -40,8 +40,8 @@ func StartProxyServerWithRequestTransform(stageHarness *test_case_harness.TestCa
 }
 
 // StartIsolatedProxyServer keeps late requests from earlier stages out of this recording.
-func StartIsolatedProxyServer(stageHarness *test_case_harness.TestCaseHarness) (*RequestRecorder, string, func(), error) {
-	proxy, recorder := newProxyServer()
+func StartIsolatedProxyServer(stageHarness *test_case_harness.TestCaseHarness, transform RequestTransform) (*RequestRecorder, string, func(), error) {
+	proxy, recorder := newProxyServerWithRequestTransform(transform)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, "", nil, err

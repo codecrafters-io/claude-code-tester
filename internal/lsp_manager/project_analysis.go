@@ -6,7 +6,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"time"
 )
@@ -65,4 +67,22 @@ func (p *projectState) analyze() projectAnalysis {
 		p.analysis, p.analysisError = analyzeSources(sources)
 	}
 	return p.analysis
+}
+
+// PricingDefinition describes the current fixture source, including after edits.
+// An incomplete or missing definition has no hint, so the model can still repair it.
+func PricingDefinition(root string) (Range, bool, error) {
+	source, err := os.ReadFile(filepath.Join(root, "pricing.py"))
+	if os.IsNotExist(err) {
+		return Range{}, false, nil
+	}
+	if err != nil {
+		return Range{}, false, err
+	}
+	analysis, err := analyzeSources(map[string]string{"pricing.py": string(source)})
+	if err != nil {
+		return Range{}, false, err
+	}
+	location, found := analysis.Definitions["pricing.py"]
+	return location, found, nil
 }

@@ -101,7 +101,11 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 		}
 		stageHarness.Logger.Infof("Wrote .lsp.json: %s", configuration)
 
-		recorder, modelURL, closeModel, err := proxy_server.StartIsolatedProxyServer(stageHarness)
+		var modelGuidance proxy_server.RequestTransform
+		if slug == "ql9" && config.DiagnosticProbe == "" {
+			modelGuidance = lspDefinitionGuidance(project)
+		}
+		recorder, modelURL, closeModel, err := proxy_server.StartIsolatedProxyServer(stageHarness, modelGuidance)
 		if err != nil {
 			return err
 		}
