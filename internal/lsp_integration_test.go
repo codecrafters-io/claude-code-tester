@@ -111,6 +111,9 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 		program = filepath.Join(directory, "your_program.sh")
 	}
 	harness := &test_case_harness.TestCaseHarness{Logger: logger.GetQuietLogger(""), Executable: executable.NewExecutable(program)}
+	if mutation == "omit-migration-diagnostics" {
+		harness.Logger.IsQuiet = false
+	}
 	defer harness.RunTeardownFuncs()
 	originalTransport := http.DefaultTransport
 	defer func() { http.DefaultTransport = originalTransport }()
@@ -264,6 +267,31 @@ func TestLSPRejectsDiscardedMigrationDiagnostics(t *testing.T) {
 	err := runLSPMigration(t, "omit-migration-diagnostics", true)
 	// Assert
 	require.ErrorContains(t, err, "the model never saw the server's diagnostic")
+}
+
+// A real diagnostic failure prints the client timeline in the ordinary tester log.
+func TestLSPDiagnosticFailureLogsClientTimeline(t *testing.T) {
+	// Arrange
+	output, err := os.CreateTemp(t.TempDir(), "tester-log-")
+	require.NoError(t, err)
+	previousStdout := os.Stdout
+	os.Stdout = output
+	t.Cleanup(func() {
+		os.Stdout = previousStdout
+		output.Close()
+	})
+	// Act
+	err = runLSPMigration(t, "omit-migration-diagnostics", true)
+	// Assert
+	require.Error(t, err)
+	data, readErr := os.ReadFile(output.Name())
+	require.NoError(t, readErr)
+	log := string(data)
+	require.Contains(t, log, "Diagnostic timeline")
+	require.Contains(t, log, "Client textDocument/didChange: pricing.py version 2")
+	require.Contains(t, log, "Poll #")
+	require.Contains(t, log, "Model request #")
+	require.Contains(t, log, "checkout.py at 5:12 (1-based)")
 }
 
 // Consecutive synchronized writes remain valid while the asynchronous server processes earlier text.

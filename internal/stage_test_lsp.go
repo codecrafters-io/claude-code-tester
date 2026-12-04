@@ -218,6 +218,12 @@ func testLSP(stageHarness *test_case_harness.TestCaseHarness, slug string) error
 		config.NotificationBatches = append([]lsp_manager.NotificationBatch(nil), notificationBatches...)
 		updatesMutex.Unlock()
 		if err := lsp_manager.Check(testCase, slug, config, recorder.ModelRequestBodies()); err != nil {
+			if slug == "ql9" {
+				stageHarness.Logger.Infof("Diagnostic timeline (client-visible reports and new tool-text mentions; positions are 1-based):")
+				for _, line := range lsp_manager.DiagnosticTrace(config, recorder.ModelRequestBodies()) {
+					stageHarness.Logger.Infof("%s", line)
+				}
+			}
 			return fmt.Errorf("%s: %w", testCase.Name, err)
 		}
 		if slug == "ql9" && config.DiagnosticProbe == "" {
