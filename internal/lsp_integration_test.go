@@ -84,6 +84,23 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 					source = changed
 				} else if mutation == "unsaved-update" {
 					source = strings.Replace(source, "        path.write_text(content, encoding=\"utf-8\")", "        pass  # Deliberately do not save the successful Write", 1)
+				} else if mutation == "per-tool-diagnostics" {
+					// Read feedback after the pricing edit, before the same tool
+					// batch repairs callers. Long-poll for evidence, not a sleep.
+					replacement := `            diagnostics = ""
+            if name == "Write":
+                for _ in range(5):
+                    server.transport.notifications(server.cursor, 1000)
+                    diagnostics += server.new_diagnostics()
+                    if arguments["file_path"] != "pricing.py" or "Type Price is not assignable to return type int" in diagnostics:
+                        break
+                else:
+                    raise RuntimeError("Fixture never delivered the expected migration diagnostic")
+            content = result if isinstance(result, str) else json.dumps(result)
+            content += diagnostics`
+					changed := strings.Replace(source, "            content = result if isinstance(result, str) else json.dumps(result)", replacement, 1)
+					require.NotEqual(t, source, changed, "per-tool feedback mutation must be applied")
+					source = changed
 				} else {
 					source = "import time\n" + strings.Replace(source, "        request = urllib.request.Request(", "        time.sleep(0.06)\n        request = urllib.request.Request(", 1)
 				}
@@ -125,6 +142,9 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 			if message.Role == "tool" {
 				results = append(results, message.Content)
 			}
+		}
+		if mutation == "per-tool-diagnostics" && len(results) == 8 && !strings.Contains(results[5], lsp_manager.ArgumentTypeDiagnostic) {
+			return nil, fmt.Errorf("earlier tool feedback did not retain the migration diagnostic")
 		}
 		var calls []any
 		addCall := func(name string, arguments any) {
@@ -198,6 +218,14 @@ func runLSPMigration(t *testing.T, mutation string, splitEdits bool) error {
 		require.EqualValues(t, 2, batches.Load())
 	}
 	return err
+}
+
+// Feedback read after an earlier Write remains valid when later calls repair the same batch.
+func TestLSPAcceptsDiagnosticsCollectedAfterEachTool(t *testing.T) {
+	// Arrange / Act
+	err := runLSPMigration(t, "per-tool-diagnostics", false)
+	// Assert
+	require.NoError(t, err)
 }
 
 // Reference-agent feedback and document opening obey the client contract.

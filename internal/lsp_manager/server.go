@@ -249,7 +249,7 @@ func Serve(config Config, input io.Reader, output io.Writer) (err error) {
 					return err
 				}
 				if config.StaleDiagnostics && clientVersionSupport && document.Version > 1 {
-					if err := notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "version": document.Version - 1, "diagnostics": []map[string]any{{"message": "Stale diagnostic must be ignored"}}}); err != nil {
+					if err := notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "version": document.Version - 1, "diagnostics": []map[string]any{{"message": staleDiagnosticMessage, "range": Range{}}}}); err != nil {
 						return err
 					}
 				}

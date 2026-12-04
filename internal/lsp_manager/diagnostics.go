@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// This message is emitted only in deliberately stale reports, so it cannot
+// overlap the fixture's real type errors.
+const staleDiagnosticMessage = "Stale diagnostic must be ignored"
+
 // NotificationBatch records what a notifications call returned, rather than what
 // the asynchronous server had published by the time a model request arrived.
 type NotificationBatch struct {
@@ -130,11 +134,14 @@ func checkDiagnosticsReachedModel(config Config, events []Event, requests []stri
 	})
 	versions := map[string]int{}
 	reports := map[string]diagnosticReport{}
-	stale := map[string]bool{}
+	stale := map[diagnosticIssue]struct{ reported, sent int }{}
 	shown := map[diagnosticIssue]bool{}
 	previousResults := map[string]string{}
 	eventIndex := 0
 	for requestIndex, body := range requests {
+		// A client may attach diagnostics after each tool call. A later edit in
+		// the same turn must not retroactively invalidate feedback already read.
+		validThisTurn := map[diagnosticIssue]bool{}
 		for eventIndex < len(timeline) && timeline[eventIndex].Time <= config.ModelRequestTimes[requestIndex] {
 			event := timeline[eventIndex]
 			eventIndex++
@@ -166,8 +173,8 @@ func checkDiagnosticsReachedModel(config Config, events []Event, requests []stri
 				}
 				version, known := versions[report.URI]
 				if report.Version != nil && known && *report.Version != version {
-					for _, diagnostic := range report.Diagnostics {
-						stale[diagnostic.Message] = true
+					for _, issue := range reportIssues(config.Root, report) {
+						stale[issue] = struct{ reported, sent int }{*report.Version, version}
 					}
 					continue
 				}
@@ -178,6 +185,9 @@ func checkDiagnosticsReachedModel(config Config, events []Event, requests []stri
 			for uri, report := range latest {
 				reports[uri] = report
 				issues := reportIssues(config.Root, report)
+				for _, issue := range issues {
+					validThisTurn[issue] = true
+				}
 				for issue := range shown {
 					if issue.File == relativeFile(config.Root, uri) && !slices.Contains(issues, issue) {
 						delete(shown, issue)
@@ -186,22 +196,27 @@ func checkDiagnosticsReachedModel(config Config, events []Event, requests []stri
 			}
 		}
 		current := map[diagnosticIssue]bool{}
-		currentMessages := map[string]bool{}
 		for _, report := range reports {
 			for _, issue := range reportIssues(config.Root, report) {
 				current[issue] = true
-				currentMessages[issue.Message] = true
 			}
 		}
 
 		results := diagnosticToolResults(body)
-		for message := range stale {
-			if currentMessages[message] {
+		for issue, version := range stale {
+			if current[issue] || validThisTurn[issue] {
 				continue
 			}
 			for id, text := range results {
-				if strings.Count(text, message) > strings.Count(previousResults[id], message) {
-					return fmt.Errorf("a stale diagnostic reached the model (%q); ignore reports for an older version than the one you last sent", message)
+				added := diagnosticOccurrences(text, issue) > diagnosticOccurrences(previousResults[id], issue)
+				// The stale-only fixture marker also catches clients that drop
+				// diagnostic locations entirely. Ordinary error text needs its
+				// file and position so a Read or Bash quote is not misclassified.
+				if issue.Message == staleDiagnosticMessage {
+					added = strings.Count(text, issue.Message) > strings.Count(previousResults[id], issue.Message)
+				}
+				if added {
+					return fmt.Errorf("a stale diagnostic reached the model for %s at %s (1-based; report version %d, last sent version %d): %q; ignore reports for an older version than the one you last sent", issue.File, onePosition(issue.Position), version.reported, version.sent, issue.Message)
 				}
 			}
 		}
