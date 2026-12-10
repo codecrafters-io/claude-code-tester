@@ -81,17 +81,9 @@ func diagnosticToolResults(body string) map[string]string {
 		if message.Role != "tool" {
 			continue
 		}
-		var text string
-		if json.Unmarshal(message.Content, &text) != nil {
-			var blocks []struct {
-				Text string `json:"text"`
-			}
-			if json.Unmarshal(message.Content, &blocks) != nil {
-				continue
-			}
-			for _, block := range blocks {
-				text += block.Text + "\n"
-			}
+		text, ok := toolContent(message.Content)
+		if !ok {
+			continue
 		}
 		results[message.ID] = text
 	}

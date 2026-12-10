@@ -1,6 +1,7 @@
 package lsp_manager
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -656,6 +657,30 @@ assert unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
 	return nil
 }
 
+// toolContent reads a message's content, which OpenAI sends either as a string
+// or as a list of text blocks. Both forms yield the same text Claude Code shows.
+func toolContent(raw json.RawMessage) (string, bool) {
+	var content string
+	if json.Unmarshal(raw, &content) == nil {
+		return content, true
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return "", false
+	}
+	var blocks []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(trimmed, &blocks) != nil {
+		return "", false
+	}
+	texts := make([]string, 0, len(blocks))
+	for _, block := range blocks {
+		texts = append(texts, block.Text)
+	}
+	return strings.Join(texts, "\n"), true
+}
+
 // ToolResults retains IDs and result boundaries. Searching concatenated API
 // bodies would incorrectly accept a stale result from an older tool call.
 func ToolResults(requests []string) map[string]string {
@@ -675,8 +700,8 @@ func ToolResults(requests []string) map[string]string {
 			if message.Role != "tool" {
 				continue
 			}
-			var content string
-			if json.Unmarshal(message.Content, &content) != nil {
+			content, ok := toolContent(message.Content)
+			if !ok {
 				content = string(message.Content)
 			}
 			if _, exists := results[message.ID]; !exists {
