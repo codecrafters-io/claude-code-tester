@@ -2,6 +2,7 @@ package lsp_manager
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,6 +227,55 @@ func TestReadRejectsMissingSource(t *testing.T) {
 	err := checkRead(t.TempDir(), "pricing.py", Project(false)["pricing.py"], tools)
 	// Assert
 	require.ErrorContains(t, err, "read pricing.py and return its complete contents")
+}
+
+// OpenAI sends tool content as a string or as a list of text blocks, and both
+// reach the location check as the same formatted text.
+func TestToolResultsDecodesTextBlocks(t *testing.T) {
+	// Arrange
+	root := t.TempDir()
+	raw, err := json.Marshal(location(root, "pricing.py", 0, 4))
+	require.NoError(t, err)
+	requests := []struct {
+		name   string
+		body   string
+		result string
+	}{
+		{"string", `{"messages":[{"role":"tool","tool_call_id":"call-1","content":"Defined in pricing.py:1:5"}]}`, "Defined in pricing.py:1:5"},
+		{"text-block", `{"messages":[{"role":"tool","tool_call_id":"call-1","content":[{"type":"text","text":"Defined in pricing.py:1:5"}]}]}`, "Defined in pricing.py:1:5"},
+		{"text-blocks", `{"messages":[{"role":"tool","tool_call_id":"call-1","content":[{"type":"text","text":"Defined in"},{"type":"text","text":"pricing.py:1:5"}]}]}`, "Defined in\npricing.py:1:5"},
+	}
+	for _, variant := range requests {
+		t.Run(variant.name, func(t *testing.T) {
+			// Act
+			content := ToolResults([]string{variant.body})["call-1"]
+			// Assert
+			require.Equal(t, variant.result, content)
+			require.NoError(t, checkFormattedResult(content, raw, root))
+		})
+	}
+	// An empty list or a non-text block keeps the raw body, so a no-location
+	// result is still recognized and other payloads are not silently emptied.
+	for _, variant := range []struct {
+		name    string
+		content string
+	}{
+		{"empty-list", `[]`},
+		{"image-block", `[{"type":"image_url","image_url":{"url":"file:///tmp/chart.png"}}]`},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			// Arrange
+			body := fmt.Sprintf(`{"messages":[{"role":"tool","tool_call_id":"call-1","content":%s}]}`, variant.content)
+			// Act
+			content := ToolResults([]string{body})["call-1"]
+			// Assert
+			require.Equal(t, variant.content, content)
+		})
+	}
+	// Act
+	empty := ToolResults([]string{`{"messages":[{"role":"tool","tool_call_id":"call-1","content":[]}]}`})["call-1"]
+	// Assert
+	require.NoError(t, checkFormattedResult(empty, json.RawMessage(`[]`), root))
 }
 
 // Every request must advertise the complete LSP schema.
