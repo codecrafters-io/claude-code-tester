@@ -659,6 +659,8 @@ assert unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
 
 // toolContent reads a message's content, which OpenAI sends either as a string
 // or as a list of text blocks. Both forms yield the same text Claude Code shows.
+// An empty list or a block of another kind reports ok == false, so callers keep
+// their raw JSON fallback instead of seeing a quietly emptied result.
 func toolContent(raw json.RawMessage) (string, bool) {
 	var content string
 	if json.Unmarshal(raw, &content) == nil {
@@ -669,14 +671,18 @@ func toolContent(raw json.RawMessage) (string, bool) {
 		return "", false
 	}
 	var blocks []struct {
-		Text string `json:"text"`
+		Type string  `json:"type"`
+		Text *string `json:"text"`
 	}
-	if json.Unmarshal(trimmed, &blocks) != nil {
+	if json.Unmarshal(trimmed, &blocks) != nil || len(blocks) == 0 {
 		return "", false
 	}
 	texts := make([]string, 0, len(blocks))
 	for _, block := range blocks {
-		texts = append(texts, block.Text)
+		if block.Text == nil || block.Type != "" && block.Type != "text" {
+			return "", false
+		}
+		texts = append(texts, *block.Text)
 	}
 	return strings.Join(texts, "\n"), true
 }
