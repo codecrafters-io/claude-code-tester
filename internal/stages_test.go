@@ -82,6 +82,13 @@ func TestStages(t *testing.T) {
 			StdoutFixturePath:   "./test_helpers/fixtures/skills_stages/users_code_pass_all",
 			NormalizeOutputFunc: normalizeTesterOutput,
 		},
+		"skills_stages_explores_instead_of_advertising": {
+			StageSlugs:          []string{"vh1"},
+			CodePath:            "./test_helpers/scenarios/skills_stages/explores_instead_of_advertising",
+			ExpectedExitCode:    1,
+			StdoutFixturePath:   "./test_helpers/fixtures/skills_stages/explores_instead_of_advertising",
+			NormalizeOutputFunc: normalizeTesterOutput,
+		},
 	}
 
 	tester_utils_testing.TestTesterOutput(t, testerDefinition, testCases)
@@ -92,7 +99,7 @@ var userProgramLinePattern = regexp.MustCompile(`(?m)^(?:\x1b\[[0-9;]*m)*\[your_
 
 // The request tally the fork stage logs, whose value is however many tool calls
 // the model decided to make on the way to its answer.
-var requestCountPattern = regexp.MustCompile(`sent \d+ request\(s\)`)
+var requestCountPattern = regexp.MustCompile(`(sent|of the) \d+ request\(s\)`)
 
 // normalizeTesterOutput removes what a live model decided and keeps what the
 // tester did about it. Every scenario here drives a real model, so the program's
@@ -103,7 +110,7 @@ var requestCountPattern = regexp.MustCompile(`sent \d+ request\(s\)`)
 func normalizeTesterOutput(testerOutput []byte) []byte {
 	normalized := userProgramLinePattern.ReplaceAll(testerOutput, nil)
 
-	return requestCountPattern.ReplaceAll(normalized, []byte("sent N request(s)"))
+	return requestCountPattern.ReplaceAll(normalized, []byte("${1} N request(s)"))
 }
 
 var lspStageSlugs = []string{"iy3", "gz6", "rb6", "bn2", "ql9"}
