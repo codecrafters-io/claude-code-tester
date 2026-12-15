@@ -59,6 +59,10 @@ func TestCatalogAssertionSeparatesAFullCatalogFromAPartialOne(t *testing.T) {
 			requestBodies: skillExplorationRequests(),
 			shouldPass:    false,
 		},
+		"discovers them by reading only the frontmatter with a tool": {
+			requestBodies: frontmatterExplorationRequests(),
+			shouldPass:    false,
+		},
 		"never reaches the LLM at all": {
 			requestBodies: []string{},
 			shouldPass:    false,
@@ -89,6 +93,15 @@ func skillExplorationRequests() []string {
 	}
 }
 
+// frontmatterExplorationRequests reads just the name and description of each
+// skill, so no skill body ever reaches a request.
+func frontmatterExplorationRequests() []string {
+	return []string{
+		`{"messages":[{"role":"user","content":"Which skill would help me deploy the billing service?"}]}`,
+		`{"messages":[{"role":"user","content":"Which skill would help me deploy the billing service?"},{"role":"assistant","tool_calls":[{"function":{"name":"bash_command","arguments":"{\"command\":\"head -n 3 .claude/skills/*/SKILL.md\"}"}}]},{"role":"tool","content":"name: harbor\ndescription: Deploys the billing service to production.\nname: kestrel\ndescription: Generates release notes for the analytics project."}]}`,
+	}
+}
+
 func TestCheckCatalogAdvertisedExplainsRuntimeDiscovery(t *testing.T) {
 	skills := []skills_manager.Skill{
 		{Name: "harbor", Description: "Deploys the billing service to production.", Body: skillBody},
@@ -96,6 +109,10 @@ func TestCheckCatalogAdvertisedExplainsRuntimeDiscovery(t *testing.T) {
 	}
 
 	err := checkCatalogAdvertised(skills, skillExplorationRequests(), logger.GetQuietLogger(""))
+
+	assert.ErrorContains(t, err, "read at runtime")
+
+	err = checkCatalogAdvertised(skills, frontmatterExplorationRequests(), logger.GetQuietLogger(""))
 
 	assert.ErrorContains(t, err, "read at runtime")
 

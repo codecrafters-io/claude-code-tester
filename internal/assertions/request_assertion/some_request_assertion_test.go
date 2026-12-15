@@ -74,3 +74,14 @@ func TestSomeRequestAssertionFailureMessageOmitsTheNegativeHalfWhenUnused(t *tes
 	assert.Contains(t, err.Error(), `containing "kumquat" and "tangerine"`)
 	assert.NotContains(t, err.Error(), "but not")
 }
+
+func TestSomeRequestAssertionFailureMessageJoinsSeveralUnexpectedValuesWithOr(t *testing.T) {
+	assertion := SomeRequestAssertion{
+		ExpectedValues:   []string{"kumquat"},
+		UnexpectedValues: []string{"tangerine", "persimmon"},
+	}
+
+	err := assertion.Run([]string{}, logger.GetQuietLogger(""))
+
+	assert.Contains(t, err.Error(), `containing "kumquat" but not "tangerine" or "persimmon"`)
+}

@@ -30,7 +30,7 @@ Debug = true
 [33m[your_program] [0m[0mharbor[0m
 [33m[tester::#VH1] [0m[92m✔ Value is "harbor"[0m
 [33m[tester::#VH1] [0m[94mChecking that all 3 skills reached the request[0m
-[33m[tester::#VH1] [0m[92m✔ Found a request containing "onyx" and "Summarizes recent incidents for the payments team." and "kestrel" and "Generates release notes for the analytics project." and "harbor" and "Deploys the billing service to production." but not "report what you did"[0m
+[33m[tester::#VH1] [0m[92m✔ Found a request containing "onyx" and "Summarizes recent incidents for the payments team." and "kestrel" and "Generates release notes for the analytics project." and "harbor" and "Deploys the billing service to production." but not "report what you did" or ".claude/skills" or "SKILL.md"[0m
 [33m[tester::#VH1] [0m[92mTest passed.[0m
 
 [33m[tester::#JD8] [0m[94mRunning tests for Stage #JD8 (jd8)[0m

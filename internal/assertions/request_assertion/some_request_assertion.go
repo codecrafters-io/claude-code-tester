@@ -55,21 +55,21 @@ func (a SomeRequestAssertion) matches(requestBody string) bool {
 
 // description renders the assertion as the phrase both its messages need.
 func (a SomeRequestAssertion) description() string {
-	description := fmt.Sprintf("a request containing %s", quotedList(a.ExpectedValues))
+	description := fmt.Sprintf("a request containing %s", quotedList(a.ExpectedValues, " and "))
 
 	if len(a.UnexpectedValues) > 0 {
-		description += fmt.Sprintf(" but not %s", quotedList(a.UnexpectedValues))
+		description += fmt.Sprintf(" but not %s", quotedList(a.UnexpectedValues, " or "))
 	}
 
 	return description
 }
 
-func quotedList(values []string) string {
+func quotedList(values []string, separator string) string {
 	quotedValues := make([]string, len(values))
 
 	for i, value := range values {
 		quotedValues[i] = fmt.Sprintf("%q", value)
 	}
 
-	return strings.Join(quotedValues, " and ")
+	return strings.Join(quotedValues, separator)
 }
