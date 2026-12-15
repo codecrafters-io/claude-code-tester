@@ -82,6 +82,13 @@ func TestStages(t *testing.T) {
 			StdoutFixturePath:   "./test_helpers/fixtures/skills_stages/users_code_pass_all",
 			NormalizeOutputFunc: normalizeTesterOutput,
 		},
+		"skills_stages_explores_instead_of_advertising": {
+			StageSlugs:          []string{"vh1"},
+			CodePath:            "./test_helpers/scenarios/skills_stages/explores_instead_of_advertising",
+			ExpectedExitCode:    1,
+			StdoutFixturePath:   "./test_helpers/fixtures/skills_stages/explores_instead_of_advertising",
+			NormalizeOutputFunc: normalizeTesterOutput,
+		},
 	}
 
 	tester_utils_testing.TestTesterOutput(t, testerDefinition, testCases)

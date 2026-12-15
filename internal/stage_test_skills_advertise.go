@@ -1,6 +1,9 @@
 package internal
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/codecrafters-io/claude-code-tester/internal/assertions/request_assertion"
 	"github.com/codecrafters-io/claude-code-tester/internal/assertions/string_assertion"
 	"github.com/codecrafters-io/claude-code-tester/internal/settings_manager"
@@ -8,6 +11,7 @@ import (
 	"github.com/codecrafters-io/claude-code-tester/internal/test_cases"
 	"github.com/codecrafters-io/claude-code-tester/internal/workspace_manager"
 	"github.com/codecrafters-io/claude-code-tester/proxy_server"
+	"github.com/codecrafters-io/tester-utils/logger"
 	"github.com/codecrafters-io/tester-utils/random"
 	"github.com/codecrafters-io/tester-utils/test_case_harness"
 )
@@ -31,7 +35,7 @@ func testSkillsAdvertise(stageHarness *test_case_harness.TestCaseHarness) error 
 		skills[i] = skills_manager.Skill{
 			Name:        names[i],
 			Description: topics[i].Description,
-			Body:        "Follow the project's conventions and report what you did.",
+			Body:        skillBody,
 		}
 	}
 
@@ -61,7 +65,36 @@ func testSkillsAdvertise(stageHarness *test_case_harness.TestCaseHarness) error 
 	// Assertion 2: every skill was advertised, not just the one that matched.
 	stageLogger.Infof("Checking that all %d skills reached the request", skillCount)
 
-	return catalogAssertion(skills).Run(requestRecorder.RequestBodies(), stageLogger)
+	return checkCatalogAdvertised(skills, requestRecorder.RequestBodies(), stageLogger)
+}
+
+func checkCatalogAdvertised(skills []skills_manager.Skill, requestBodies []string, stageLogger *logger.Logger) error {
+	err := catalogAssertion(skills).Run(requestBodies, stageLogger)
+
+	if err != nil && anyRequestContains(requestBodies, skillBodyMarker) {
+		return fmt.Errorf("%w. Skill instructions showed up in a request, which means skill files were read at runtime (for example with the bash or read tool) instead of being advertised. Add the name and description of every skill to the prompt up front, without reading SKILL.md files", err)
+	}
+
+	return err
+}
+
+// skillBody is the same for every skill on purpose: it is what separates a
+// request that advertises the catalog from one that carries the files. The
+// catalog is only names and descriptions, so a request that also holds this text
+// got its skills by reading SKILL.md.
+const skillBody = "Follow the project's conventions and report what you did."
+
+// skillBodyMarker is the part of skillBody that can't be altered by JSON escaping.
+const skillBodyMarker = "report what you did"
+
+func anyRequestContains(requestBodies []string, value string) bool {
+	for _, requestBody := range requestBodies {
+		if strings.Contains(strings.ToLower(requestBody), strings.ToLower(value)) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // catalogAssertion separates a submission that advertises the whole catalog from
@@ -72,6 +105,12 @@ func testSkillsAdvertise(stageHarness *test_case_harness.TestCaseHarness) error 
 // This reads the request rather than the answer, because the model has no reason
 // to recite a catalog it wasn't asked about. Asking it to count them instead puts
 // the stage at the mercy of how it words a number.
+//
+// A request that carries a skill body is excluded. A program with bash or read
+// tools can let the model open every SKILL.md itself, and the tool results then
+// hold each name and description in a later request even though nothing was
+// advertised. Bodies only come in through those files, so their presence marks
+// the catalog as discovered at runtime rather than advertised.
 func catalogAssertion(skills []skills_manager.Skill) request_assertion.SomeRequestAssertion {
 	expectedValues := make([]string, 0, len(skills)*2)
 
@@ -79,5 +118,8 @@ func catalogAssertion(skills []skills_manager.Skill) request_assertion.SomeReque
 		expectedValues = append(expectedValues, skill.Name, skill.Description)
 	}
 
-	return request_assertion.SomeRequestAssertion{ExpectedValues: expectedValues}
+	return request_assertion.SomeRequestAssertion{
+		ExpectedValues:   expectedValues,
+		UnexpectedValues: []string{skillBodyMarker},
+	}
 }
