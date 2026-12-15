@@ -1,8 +1,8 @@
 package internal
 
 import (
+	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/codecrafters-io/claude-code-tester/internal/assertions/request_assertion"
 	"github.com/codecrafters-io/claude-code-tester/internal/assertions/string_assertion"
@@ -69,43 +69,71 @@ func testSkillsAdvertise(stageHarness *test_case_harness.TestCaseHarness) error 
 }
 
 func checkCatalogAdvertised(skills []skills_manager.Skill, requestBodies []string, stageLogger *logger.Logger) error {
-	err := catalogAssertion(skills).Run(requestBodies, stageLogger)
+	err := catalogAssertion(skills).Run(requestsBeforeAnyToolResult(requestBodies), stageLogger)
 
-	if err != nil && anyRequestContainsAny(requestBodies, runtimeDiscoveryMarkers) {
-		return fmt.Errorf("%w. Skill instructions showed up in a request, which means skill files were read at runtime (for example with the bash or read tool) instead of being advertised. Add the name and description of every skill to the prompt up front, without reading SKILL.md files", err)
+	if err == nil {
+		return nil
+	}
+
+	if foundAtRuntime(skills, requestBodies) {
+		return fmt.Errorf("%w. Every skill's name and description only reached the LLM after a tool result, which means the skill files were read at runtime (for example with the bash or read tool) instead of being advertised. Add the name and description of every skill to the prompt up front, without reading SKILL.md files", err)
 	}
 
 	return err
 }
 
+// foundAtRuntime reports whether the catalog did reach some request, only not
+// in one sent before the model had used a tool.
+func foundAtRuntime(skills []skills_manager.Skill, requestBodies []string) bool {
+	expectedValues := make([]string, 0, len(skills)*2)
+
+	for _, skill := range skills {
+		expectedValues = append(expectedValues, skill.Name, skill.Description)
+	}
+
+	return request_assertion.SomeRequestAssertion{ExpectedValues: expectedValues}.Run(requestBodies, logger.GetQuietLogger("")) == nil
+}
+
 // skillBody is the same for every skill on purpose: it is what separates a
 // request that advertises the catalog from one that carries the files. The
 // catalog is only names and descriptions, so a request that also holds this text
-// got its skills by reading SKILL.md.
+// got more than that out of a SKILL.md.
 const skillBody = "Follow the project's conventions and report what you did."
 
 // skillBodyMarker is the part of skillBody that can't be altered by JSON escaping.
 const skillBodyMarker = "report what you did"
 
-// runtimeDiscoveryMarkers are what a request carries once skills were found by
-// looking on disk. The body only shows up when a whole SKILL.md was read, while
-// the folder and file names also appear in the commands and tool calls of a
-// model that read just the frontmatter (with head or grep, say). A catalog that
-// was advertised up front never needs to mention where the skills live.
-var runtimeDiscoveryMarkers = []string{skillBodyMarker, ".claude/skills", "SKILL.md"}
+// requestsBeforeAnyToolResult keeps the requests that carry no tool output.
+//
+// Advertising happens up front, so the request that carries the catalog is sent
+// before the model has run anything. Once a tool result is in the conversation,
+// every name and description in it may have come from that result, whether the
+// model read whole SKILL.md files or just their frontmatter with head or grep.
+// Telling the two apart by the file paths in the request would fail catalogs
+// that list each skill's location, which is a legitimate way to advertise.
+func requestsBeforeAnyToolResult(requestBodies []string) []string {
+	kept := make([]string, 0, len(requestBodies))
 
-func anyRequestContainsAny(requestBodies []string, values []string) bool {
 	for _, requestBody := range requestBodies {
-		loweredRequestBody := strings.ToLower(requestBody)
-
-		for _, value := range values {
-			if strings.Contains(loweredRequestBody, strings.ToLower(value)) {
-				return true
-			}
+		if !bodyHasToolResult(requestBody) {
+			kept = append(kept, requestBody)
 		}
 	}
 
-	return false
+	return kept
+}
+
+// bodyHasToolResult reuses the proxy's recognition of tool results across the
+// chat completions, messages and responses shapes. A body that isn't a JSON
+// object is treated as having none.
+func bodyHasToolResult(requestBody string) bool {
+	var request map[string]json.RawMessage
+
+	if err := json.Unmarshal([]byte(requestBody), &request); err != nil {
+		return false
+	}
+
+	return hasToolResult(request)
 }
 
 // catalogAssertion separates a submission that advertises the whole catalog from
@@ -117,11 +145,9 @@ func anyRequestContainsAny(requestBodies []string, values []string) bool {
 // to recite a catalog it wasn't asked about. Asking it to count them instead puts
 // the stage at the mercy of how it words a number.
 //
-// A request that shows the model went looking on disk is excluded. A program
-// with bash or read tools can let the model open every SKILL.md itself, and the
-// tool results then hold each name and description in a later request even
-// though nothing was advertised. The catalog has to be in a request that was
-// sent before any of that, which is why the first one to carry it is enough.
+// Callers pass only requests sent before any tool result (see
+// requestsBeforeAnyToolResult), and a request that also carries a skill body is
+// excluded: the catalog is only names and descriptions.
 func catalogAssertion(skills []skills_manager.Skill) request_assertion.SomeRequestAssertion {
 	expectedValues := make([]string, 0, len(skills)*2)
 
@@ -131,6 +157,6 @@ func catalogAssertion(skills []skills_manager.Skill) request_assertion.SomeReque
 
 	return request_assertion.SomeRequestAssertion{
 		ExpectedValues:   expectedValues,
-		UnexpectedValues: runtimeDiscoveryMarkers,
+		UnexpectedValues: []string{skillBodyMarker},
 	}
 }

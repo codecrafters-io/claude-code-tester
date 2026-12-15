@@ -63,6 +63,24 @@ func TestCatalogAssertionSeparatesAFullCatalogFromAPartialOne(t *testing.T) {
 			requestBodies: frontmatterExplorationRequests(),
 			shouldPass:    false,
 		},
+		"advertises each skill's location too": {
+			requestBodies: []string{
+				`{"system":"harbor: Deploys the billing service to production. (/work/.claude/skills/harbor/SKILL.md)\nkestrel: Generates release notes for the analytics project. (/work/.claude/skills/kestrel/SKILL.md)"}`,
+			},
+			shouldPass: true,
+		},
+		"finds them in a tool result of a messages request": {
+			requestBodies: []string{
+				`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":"harbor: Deploys the billing service to production.\nkestrel: Generates release notes for the analytics project."}]}]}`,
+			},
+			shouldPass: false,
+		},
+		"finds them in a function call output of a responses request": {
+			requestBodies: []string{
+				`{"input":[{"type":"function_call_output","call_id":"1","output":"harbor: Deploys the billing service to production.\nkestrel: Generates release notes for the analytics project."}]}`,
+			},
+			shouldPass: false,
+		},
 		"never reaches the LLM at all": {
 			requestBodies: []string{},
 			shouldPass:    false,
@@ -71,7 +89,7 @@ func TestCatalogAssertionSeparatesAFullCatalogFromAPartialOne(t *testing.T) {
 
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
-			err := catalogAssertion(skills).Run(testCase.requestBodies, logger.GetQuietLogger(""))
+			err := checkCatalogAdvertised(skills, testCase.requestBodies, logger.GetQuietLogger(""))
 
 			if testCase.shouldPass {
 				assert.NoError(t, err)
