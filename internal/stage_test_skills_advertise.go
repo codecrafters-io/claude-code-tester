@@ -69,22 +69,30 @@ func testSkillsAdvertise(stageHarness *test_case_harness.TestCaseHarness) error 
 }
 
 func checkCatalogAdvertised(skills []skills_manager.Skill, requestBodies []string, stageLogger *logger.Logger) error {
-	err := catalogAssertion(skills).Run(requestsBeforeAnyToolResult(requestBodies), stageLogger)
+	assertion := catalogAssertion(skills)
+	upFrontRequestBodies := requestsBeforeAnyToolResult(requestBodies)
 
-	if err == nil {
+	if err := assertion.Run(upFrontRequestBodies, stageLogger); err == nil {
 		return nil
 	}
 
-	if foundAtRuntime(skills, requestBodies) {
-		return fmt.Errorf("%w. Every skill's name and description only reached the LLM after a tool result, which means the skill files were read at runtime (for example with the bash or read tool) instead of being advertised. Add the name and description of every skill to the prompt up front, without reading SKILL.md files", err)
+	// Counting every request keeps the message honest about what was sent, even
+	// though only the ones before a tool result were eligible.
+	failure := fmt.Errorf("Expected to find %s in a request sent before any tool result, but none of the %d request(s) sent to the LLM matched", assertion.Description(), len(requestBodies))
+
+	switch {
+	case catalogReached(skills, upFrontRequestBodies):
+		return fmt.Errorf("%w. A request that advertises the skills also carried a skill's instructions. Advertise only the name and description of each skill, and leave the instructions until the model asks for a skill", failure)
+	case catalogReached(skills, requestBodies):
+		return fmt.Errorf("%w. Every skill's name and description only reached the LLM after a tool result, which means the skill files were read at runtime (for example with the bash or read tool) instead of being advertised. Add the name and description of every skill to the prompt up front, without reading SKILL.md files", failure)
 	}
 
-	return err
+	return failure
 }
 
-// foundAtRuntime reports whether the catalog did reach some request, only not
-// in one sent before the model had used a tool.
-func foundAtRuntime(skills []skills_manager.Skill, requestBodies []string) bool {
+// catalogReached reports whether some request carries every name and
+// description, whatever else it holds.
+func catalogReached(skills []skills_manager.Skill, requestBodies []string) bool {
 	expectedValues := make([]string, 0, len(skills)*2)
 
 	for _, skill := range skills {

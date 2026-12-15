@@ -139,3 +139,21 @@ func TestCheckCatalogAdvertisedExplainsRuntimeDiscovery(t *testing.T) {
 	assert.Error(t, err)
 	assert.NotContains(t, err.Error(), "read at runtime")
 }
+
+func TestCheckCatalogAdvertisedNamesTheCauseOfTheFailure(t *testing.T) {
+	skills := []skills_manager.Skill{
+		{Name: "harbor", Description: "Deploys the billing service to production.", Body: skillBody},
+		{Name: "kestrel", Description: "Generates release notes for the analytics project.", Body: skillBody},
+	}
+
+	err := checkCatalogAdvertised(skills, []string{
+		`{"system":"harbor: Deploys the billing service to production.\nkestrel: Generates release notes for the analytics project.\nFollow the project's conventions and report what you did."}`,
+	}, logger.GetQuietLogger(""))
+
+	assert.ErrorContains(t, err, "also carried a skill's instructions")
+	assert.NotContains(t, err.Error(), "read at runtime")
+
+	err = checkCatalogAdvertised(skills, skillExplorationRequests(), logger.GetQuietLogger(""))
+
+	assert.ErrorContains(t, err, "none of the 3 request(s)")
+}
