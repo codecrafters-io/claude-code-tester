@@ -27,12 +27,12 @@ type SomeRequestAssertion struct {
 func (a SomeRequestAssertion) Run(requestBodies []string, logger *logger.Logger) error {
 	for _, requestBody := range requestBodies {
 		if a.matches(requestBody) {
-			logger.Successf("✔ Found %s", a.description())
+			logger.Successf("✔ Found %s", a.Description())
 			return nil
 		}
 	}
 
-	return fmt.Errorf("Expected to find %s, but none of the %d request(s) sent to the LLM matched", a.description(), len(requestBodies))
+	return fmt.Errorf("Expected to find %s, but none of the %d request(s) sent to the LLM matched", a.Description(), len(requestBodies))
 }
 
 func (a SomeRequestAssertion) matches(requestBody string) bool {
@@ -53,23 +53,23 @@ func (a SomeRequestAssertion) matches(requestBody string) bool {
 	return true
 }
 
-// description renders the assertion as the phrase both its messages need.
-func (a SomeRequestAssertion) description() string {
-	description := fmt.Sprintf("a request containing %s", quotedList(a.ExpectedValues))
+// Description renders the assertion as the phrase both its messages need.
+func (a SomeRequestAssertion) Description() string {
+	description := fmt.Sprintf("a request containing %s", quotedList(a.ExpectedValues, " and "))
 
 	if len(a.UnexpectedValues) > 0 {
-		description += fmt.Sprintf(" but not %s", quotedList(a.UnexpectedValues))
+		description += fmt.Sprintf(" but not %s", quotedList(a.UnexpectedValues, " or "))
 	}
 
 	return description
 }
 
-func quotedList(values []string) string {
+func quotedList(values []string, separator string) string {
 	quotedValues := make([]string, len(values))
 
 	for i, value := range values {
 		quotedValues[i] = fmt.Sprintf("%q", value)
 	}
 
-	return strings.Join(quotedValues, " and ")
+	return strings.Join(quotedValues, separator)
 }
